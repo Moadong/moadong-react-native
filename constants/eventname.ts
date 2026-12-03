@@ -9,7 +9,6 @@ export const USER_EVENT = {
   PERMISSION_DIALOG_CLOSED: 'PermissionDialog Closed',
   PERMISSION_DIALOG_CONFIRMED: 'PermissionDialog Confirmed',
   BOTTOM_TAB_CLICKED: 'BottomTab Clicked',
-  BACK_BUTTON_CLICKED: 'BackButton Clicked',
   MORE_MENU_CLICKED: 'MoreMenu Clicked',
   GO_HOME_BUTTON_CLICKED: 'GoHomeButton Clicked',
 }
