@@ -7,9 +7,6 @@ import { useRouter } from 'expo-router';
 
 import { CategoryType } from '@/components/icon';
 import { PermissionDialog } from '@/components/permission-dialog';
-import { PAGE_VIEW_EVENT, USER_EVENT } from '@/constants/eventname';
-import { useMixpanelTrack } from '@/hooks/use-mixpanel-track';
-import { useTrackScreenView } from '@/hooks/use-track-screen-view';
 import { Club } from '@/types/club.types';
 import { Banner } from '@/ui/home/components/banner';
 import { CategoryFilter } from '@/ui/home/components/category-filter';
@@ -31,9 +28,6 @@ export function HomeScreen() {
   const listRef = useRef<FlatList<Club> | null>(null);
   const router = useRouter();
   const hasScrolledOnFocus = useRef(false); // 검색 포커스 시 스크롤 애니메이션 실행 여부
-
-  useTrackScreenView(PAGE_VIEW_EVENT.MAIN_PAGE);
-  const trackEvent = useMixpanelTrack();
 
   // 동아리 데이터 훅 
   const {
@@ -66,11 +60,6 @@ export function HomeScreen() {
    * 카테고리 변경 핸들러
    */
   const handleCategoryChange = useCallback((category: CategoryType) => {
-    trackEvent(USER_EVENT.CATEGORY_BUTTON_CLICKED, { 
-      category,
-      url: 'app://moadong/(tabs)',
-    });
-    
     setSelectedCategory(category);
     setSearchValue('');
     fetchClubs({
@@ -78,7 +67,7 @@ export function HomeScreen() {
       type: activeTab,
       keyword: undefined,
     });
-  }, [activeTab, fetchClubs, trackEvent]);
+  }, [activeTab, fetchClubs]);
 
   /**
    * 검색 핸들러
@@ -96,35 +85,22 @@ export function HomeScreen() {
       return;
     }
 
-    trackEvent(USER_EVENT.CLUB_CARD_CLICKED, {
-      clubName: club.name,
-      category: club.category,
-      url: 'app://moadong/(tabs)',
-    });
-
     router.push({
       pathname: '/club/[id]',
       params: { id: club.id, name: club.name }
     });
-  }, [router, trackEvent]);
+  }, [router]);
 
   /**
    * 구독 토글 핸들러
    */
   const handleSubscribeToggle = useCallback(async (club: Club) => {
-    const wasSubscribed = isSubscribed(club.id);
     const result = await toggleSubscribe(club.id);
-    
-    trackEvent(USER_EVENT.SUBSCRIBE_BUTTON_CLICKED, {
-      clubName: club.name,
-      subscribed: !wasSubscribed,
-      url: 'app://moadong/(tabs)',
-    });
-    
+
     if (result.needsPermission) {
       setShowPermissionDialog(true);
     }
-  }, [toggleSubscribe, isSubscribed, trackEvent]);
+  }, [toggleSubscribe]);
 
   const handleSearchFocus = useCallback(() => {
     if (!hasScrolledOnFocus.current) {
@@ -150,15 +126,7 @@ export function HomeScreen() {
 
   const handleSearchSubmit = useCallback((text: string) => {
     const keyword = text.trim();
-    
-    if (keyword) {
-      trackEvent(USER_EVENT.SEARCH_BOX_CLICKED, {
-        keyword,
-        tab: activeTab,
-        url: 'app://moadong/(tabs)',
-      });
-    }
-    
+
     setSelectedCategory('전체');
     
     try {
@@ -172,7 +140,7 @@ export function HomeScreen() {
       type: activeTab,
       keyword: keyword ? keyword : undefined,
     });
-  }, [fetchClubs, activeTab, trackEvent]);
+  }, [fetchClubs, activeTab]);
 
   const headerComponent = (
     <HeaderContainer>

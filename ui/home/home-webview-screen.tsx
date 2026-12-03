@@ -14,14 +14,23 @@ import {
   WebViewMessageEvent,
   WebViewNavigation,
 } from 'react-native-webview';
-import type { ShouldStartLoadRequest } from 'react-native-webview/lib/WebViewTypes';
+import type {
+  ShouldStartLoadRequest,
+  WebViewErrorEvent,
+  WebViewHttpErrorEvent,
+} from 'react-native-webview/lib/WebViewTypes';
 import styled from 'styled-components/native';
 
 const BASE_URL = `${(process.env.EXPO_PUBLIC_WEBVIEW_URL || 'https://moadong.com').replace(/\/$/, '')}/webview/main`;
 const USER_AGENT = getWebViewUserAgent();
 
+// 네이티브 이벤트의 url·title은 세션 ID 쿼리가 붙은 주소라 넘기지 않는다.
+export type HomeWebViewLoadError =
+  | { type: 'load'; code: number; domain?: string; description: string }
+  | { type: 'http'; statusCode: number; description: string };
+
 interface HomeWebViewScreenProps {
-  onError: () => void;
+  onError: (error: HomeWebViewLoadError) => void;
 }
 
 export function HomeWebViewScreen({ onError }: HomeWebViewScreenProps) {
@@ -166,11 +175,37 @@ export function HomeWebViewScreen({ onError }: HomeWebViewScreenProps) {
     setLoaded(true);
   }, [markReady]);
 
-  const handleError = useCallback(() => {
-    loadFailedRef.current = true;
-    markFailed();
-    onError();
-  }, [markFailed, onError]);
+  const failLoad = useCallback(
+    (error: HomeWebViewLoadError) => {
+      loadFailedRef.current = true;
+      markFailed();
+      onError(error);
+    },
+    [markFailed, onError],
+  );
+
+  const handleError = useCallback(
+    ({ nativeEvent }: WebViewErrorEvent) => {
+      failLoad({
+        type: 'load',
+        code: nativeEvent.code,
+        domain: nativeEvent.domain,
+        description: nativeEvent.description,
+      });
+    },
+    [failLoad],
+  );
+
+  const handleHttpError = useCallback(
+    ({ nativeEvent }: WebViewHttpErrorEvent) => {
+      failLoad({
+        type: 'http',
+        statusCode: nativeEvent.statusCode,
+        description: nativeEvent.description,
+      });
+    },
+    [failLoad],
+  );
 
   const handleNavigationStateChange = useCallback(
     (navState: WebViewNavigation) => {
@@ -244,7 +279,7 @@ export function HomeWebViewScreen({ onError }: HomeWebViewScreenProps) {
           onNavigationStateChange={handleNavigationStateChange}
           onShouldStartLoadWithRequest={handleShouldStartLoadWithRequest}
           onError={handleError}
-          onHttpError={handleError}
+          onHttpError={handleHttpError}
           javaScriptEnabled
           domStorageEnabled
           // Android 기본값(true)이면 target=_blank 가 onCreateWindow 로 가는데,

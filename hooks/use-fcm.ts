@@ -1,9 +1,12 @@
+import Constants from 'expo-constants';
 import { useEffect } from 'react';
 import { Platform } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import { useRouter } from 'expo-router';
 
+import { USER_EVENT } from '@/constants/eventname';
 import { initializeFcm, registerBackgroundMessageHandler, setupForegroundMessageHandler } from '@/services/fcm.service';
+import { getMixpanel } from '@/utils/mixpanel';
 
 /**
  * 알림 탭에서 FCM data를 꺼낸다.
@@ -29,6 +32,48 @@ const extractNotificationData = (
 ): Record<string, any> | undefined =>
   (request.content.data as Record<string, any> | null | undefined) ??
   ((request.trigger as { payload?: Record<string, any> } | null)?.payload);
+
+// 같은 알림 응답이 getLastNotificationResponseAsync와 응답 리스너 양쪽으로 오거나,
+// effect가 다시 돌 때 getLastNotificationResponseAsync가 이미 처리한 응답을 또 돌려줄 수 있다.
+const trackedNotificationIds = new Set<string>();
+
+/**
+ * 알림 탭으로 앱에 들어온 것을 기록한다.
+ * useFcm은 MixpanelProvider 바깥(루트 레이아웃)에서 돌기 때문에 useMixpanelTrack 대신
+ * getMixpanel을 직접 쓰고 app_version/platform을 직접 붙인다.
+ * 기록 실패가 알림 라우팅을 막아선 안 되므로 예외를 밖으로 내보내지 않는다.
+ */
+const trackNotificationOpened = (
+  request: Notifications.NotificationRequest,
+  data?: Record<string, any>,
+) => {
+  if (trackedNotificationIds.has(request.identifier)) return;
+  trackedNotificationIds.add(request.identifier);
+
+  const action = asString(data?.action);
+  const clubId = asString(data?.clubId);
+
+  getMixpanel()
+    .then((mixpanel) =>
+      mixpanel?.track(USER_EVENT.PUSH_NOTIFICATION_OPENED, {
+        ...(action ? { notification_action: action } : {}),
+        ...(clubId ? { club_id: clubId } : {}),
+        app_version: Constants.expoConfig?.version || '1.0.0',
+        platform: Platform.OS,
+      }),
+    )
+    .catch((error) => console.error('[Mixpanel] 알림 열림 기록 실패:', error));
+};
+
+const handleNotificationResponse = (
+  response: Notifications.NotificationResponse,
+  handleNotificationData: (data?: Record<string, any>) => void,
+) => {
+  const { request } = response.notification;
+  const data = extractNotificationData(request);
+  trackNotificationOpened(request, data);
+  handleNotificationData(data);
+};
 
 /**
  * 앱 시작 시 FCM 초기화를 1회 실행하는 커스텀 훅
@@ -106,7 +151,7 @@ export const useFcm = (enabled: boolean = true) => {
     Notifications.getLastNotificationResponseAsync()
       .then((response) => {
         if (response?.notification?.request) {
-          handleNotificationData(extractNotificationData(response.notification.request));
+          handleNotificationResponse(response, handleNotificationData);
         }
       })
       .catch((error) => {
@@ -114,7 +159,7 @@ export const useFcm = (enabled: boolean = true) => {
       });
 
     notificationUnsubscribe = Notifications.addNotificationResponseReceivedListener((response) => {
-      handleNotificationData(extractNotificationData(response.notification.request));
+      handleNotificationResponse(response, handleNotificationData);
     });
 
     return () => {

@@ -1,7 +1,5 @@
 import { MoaImage } from "@/components/moa-image";
-import { USER_EVENT } from "@/constants/eventname";
 import { BorderRadius, Spacing } from "@/constants/theme";
-import { useMixpanelTrack } from "@/hooks/use-mixpanel-track";
 import { publicApi } from "@/services/api";
 import { BannerProps, HomeBannerItem } from "@/ui/home/model/banner";
 import { useRouter } from "expo-router";
@@ -102,7 +100,6 @@ export function Banner({
   autoPlayInterval = 3000,
   showIndicator = true,
 }: BannerProps) {
-  const trackEvent = useMixpanelTrack();
   const router = useRouter();
   const [apiItems, setApiItems] = useState<HomeBannerItem[] | null>(null);
   const [isBannerLoading, setIsBannerLoading] = useState(!propsItems?.length);
@@ -306,11 +303,6 @@ export function Banner({
 
   const handlePress = async (item: HomeBannerItem) => {
     clearAutoPlay();
-
-    trackEvent(USER_EVENT.BANNER_CLICKED, {
-      bannerId: item.id,
-      linkTo: item.linkTo ?? null,
-    });
 
     const targetLink = resolveLinkTo(item.linkTo);
     if (targetLink) {
