@@ -14,13 +14,9 @@ export const USER_EVENT = {
   GO_HOME_BUTTON_CLICKED: 'GoHomeButton Clicked',
 }
 
-export const PAGE_VIEW_EVENT = {
-  MAIN_PAGE: 'MainPage',
-  SUBSCRIBE_PAGE: 'SubscribePage',
-  MORE_PAGE: 'MorePage',
-}
-
-// 앱 자체 진단용 — 사용자 행동이 아니라 웹↔앱 브리지 상태를 관측한다.
+// 앱 자체 진단용 — 사용자 행동이 아니라 웹↔앱 브리지와 웹뷰 로드 상태를 관측한다.
 export const DIAGNOSTIC_EVENT = {
   BRIDGE_UNKNOWN_MESSAGE: 'Bridge UnknownMessage',
+  // 홈 웹뷰 로드 실패로 네이티브 대체 홈(ui/home/home-screen)이 뜬 시점
+  HOME_WEBVIEW_FALLBACK_SHOWN: 'Home WebView Fallback Shown',
 }

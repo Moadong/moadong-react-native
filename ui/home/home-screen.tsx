@@ -7,9 +7,8 @@ import { useRouter } from 'expo-router';
 
 import { CategoryType } from '@/components/icon';
 import { PermissionDialog } from '@/components/permission-dialog';
-import { PAGE_VIEW_EVENT, USER_EVENT } from '@/constants/eventname';
+import { USER_EVENT } from '@/constants/eventname';
 import { useMixpanelTrack } from '@/hooks/use-mixpanel-track';
-import { useTrackScreenView } from '@/hooks/use-track-screen-view';
 import { Club } from '@/types/club.types';
 import { Banner } from '@/ui/home/components/banner';
 import { CategoryFilter } from '@/ui/home/components/category-filter';
@@ -32,7 +31,6 @@ export function HomeScreen() {
   const router = useRouter();
   const hasScrolledOnFocus = useRef(false); // 검색 포커스 시 스크롤 애니메이션 실행 여부
 
-  useTrackScreenView(PAGE_VIEW_EVENT.MAIN_PAGE);
   const trackEvent = useMixpanelTrack();
 
   // 동아리 데이터 훅 
