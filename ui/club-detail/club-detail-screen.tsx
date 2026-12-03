@@ -1,10 +1,8 @@
 import { MoaImage } from "@/components/moa-image";
 import { MoaText } from "@/components/moa-text";
 import { PermissionDialog } from "@/components/permission-dialog";
-import { USER_EVENT } from "@/constants/eventname";
 import { useMixpanelContext } from "@/contexts/mixpanel-context";
 import { useSubscribedClubsContext } from "@/contexts/subscribed-clubs-context";
-import { useMixpanelTrack } from "@/hooks/use-mixpanel-track";
 import { useWebViewMessageHandler } from "@/hooks/use-webview-message-handler";
 import { Ionicons } from "@expo/vector-icons";
 import { appendSessionId, getWebViewUserAgent } from "@/utils/webview";
@@ -18,14 +16,13 @@ import styled from "styled-components/native";
 
 export default function ClubWebViewScreen() {
   const router = useRouter();
-  const { id, name, clubId: objectId } = useLocalSearchParams<{ id?: string; name?: string; clubId?: string }>();
+  const { id, clubId: objectId } = useLocalSearchParams<{ id?: string; name?: string; clubId?: string }>();
   const [isLoading, setIsLoading] = useState(true);
   const [hasError, setHasError] = useState(false);
   const [showPermissionDialog, setShowPermissionDialog] = useState(false);
   const { isSubscribed, toggleSubscribe, subscribedClubIds } = useSubscribedClubsContext();
   const webViewRef = useRef<WebView>(null);
   const { sessionId } = useMixpanelContext();
-  const trackEvent = useMixpanelTrack();
   const insets = useSafeAreaInsets();
 
   const webviewUrl = process.env.EXPO_PUBLIC_WEBVIEW_URL;
@@ -76,12 +73,6 @@ export default function ClubWebViewScreen() {
   };
 
   const handleBack = () => {
-    trackEvent(USER_EVENT.BACK_BUTTON_CLICKED, {
-      from: "club_detail",
-      clubName: name,
-      url: "app://moadong/club",
-    });
-
     if (router.canGoBack()) {
       router.back();
     } else {
@@ -106,15 +97,6 @@ export default function ClubWebViewScreen() {
 
   const handleSubscribeToggle = async () => {
     if (id && typeof id === "string") {
-      const wasSubscribed = isSubscribed(id);
-
-      trackEvent(USER_EVENT.SUBSCRIBE_BUTTON_CLICKED, {
-        clubName: name,
-        subscribed: !wasSubscribed,
-        from: "club_detail",
-        url: "app://moadong/club",
-      });
-
       const result = await toggleSubscribe(id);
       if (result.needsPermission) {
         setShowPermissionDialog(true);
@@ -126,14 +108,7 @@ export default function ClubWebViewScreen() {
   const { handleMessage } = useWebViewMessageHandler({
     host: 'club_detail',
     onNavigateBack: handleBack,
-    onSubscribe: async (targetId: string, clubName?: string) => {
-      trackEvent(USER_EVENT.SUBSCRIBE_BUTTON_CLICKED, {
-        clubName: clubName || name,
-        subscribed: true,
-        from: 'club_detail',
-        url: 'app://moadong/club',
-      });
-
+    onSubscribe: async (targetId: string) => {
       // 이미 구독 중이면 무시
       if (isSubscribed(targetId)) return;
       
@@ -145,28 +120,12 @@ export default function ClubWebViewScreen() {
     onUnsubscribe: async (targetId: string) => {
       // 구독 중이 아니면 무시
       if (!isSubscribed(targetId)) return;
-      
-      trackEvent(USER_EVENT.SUBSCRIBE_BUTTON_CLICKED, {
-        clubName: name,
-        subscribed: false,
-        from: 'club_detail',
-        url: 'app://moadong/club',
-      });
-      
+
       await toggleSubscribe(targetId);
     },
     onSubscribeToggle: async (targetId: string) => {
       const wasSubscribed = subscribedClubIds.includes(targetId);
       const result = await toggleSubscribe(targetId);
-
-      if (!result.needsPermission) {
-        trackEvent(USER_EVENT.SUBSCRIBE_BUTTON_CLICKED, {
-          clubName: name,
-          subscribed: !wasSubscribed,
-          from: 'club_detail',
-          url: 'app://moadong/club',
-        });
-      }
 
       sendMessage({
         type: 'SUBSCRIBE_RESULT',
