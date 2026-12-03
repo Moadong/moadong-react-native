@@ -4,6 +4,8 @@ export const USER_EVENT = {
   PERMISSION_DIALOG_SHOWN: 'PermissionDialog Shown',
   PERMISSION_DIALOG_CLOSED: 'PermissionDialog Closed',
   PERMISSION_DIALOG_CONFIRMED: 'PermissionDialog Confirmed',
+  // 푸시 알림을 눌러 앱에 들어온 시점. 웹은 진입 경로가 알림인지 알 수 없어 네이티브에서만 찍는다.
+  PUSH_NOTIFICATION_OPENED: 'Push Notification Opened',
   BOTTOM_TAB_CLICKED: 'BottomTab Clicked',
   MORE_MENU_CLICKED: 'MoreMenu Clicked',
   GO_HOME_BUTTON_CLICKED: 'GoHomeButton Clicked',
