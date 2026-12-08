@@ -5,7 +5,7 @@ import { useMixpanelContext } from "@/contexts/mixpanel-context";
 import { useSubscribedClubsContext } from "@/contexts/subscribed-clubs-context";
 import { useWebViewMessageHandler } from "@/hooks/use-webview-message-handler";
 import { Ionicons } from "@expo/vector-icons";
-import { appendSessionId, getWebViewUserAgent } from "@/utils/webview";
+import { appendSessionId, getWebViewApplicationName } from "@/utils/webview";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -58,7 +58,7 @@ export default function ClubWebViewScreen() {
     return lookupId ? isSubscribed(lookupId) : false;
   }, [id, objectId, isSubscribed]);
 
-  const userAgent = getWebViewUserAgent();
+  const applicationName = getWebViewApplicationName();
 
   const handleLoadEnd = () => {
     // 약간의 지연을 두어 콘텐츠가 완전히 렌더링되도록 함
@@ -182,7 +182,7 @@ export default function ClubWebViewScreen() {
           ref={webViewRef}
           source={{ uri }}
           style={{ flex: 1, backgroundColor: "#fff" }}
-          userAgent={userAgent}
+          applicationNameForUserAgent={applicationName}
           onLoadEnd={handleLoadEnd}
           onError={handleError}
           onMessage={handleMessage}
