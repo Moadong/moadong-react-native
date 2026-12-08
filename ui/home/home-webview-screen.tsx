@@ -2,7 +2,7 @@ import { useHomeWebViewPreloadContext } from '@/contexts/home-webview-preload-co
 import { useMixpanelContext } from '@/contexts/mixpanel-context';
 import { useSubscribedClubsContext } from '@/contexts/subscribed-clubs-context';
 import { ensureAccessToken } from '@/services/auth-token.service';
-import { appendSessionId, buildStudentTokenInjection, getWebViewUserAgent, isWebViewOrigin, reportUnknownBridgeMessage } from '@/utils/webview';
+import { appendSessionId, buildStudentTokenInjection, getWebViewApplicationName, isWebViewOrigin, reportUnknownBridgeMessage } from '@/utils/webview';
 import Constants from 'expo-constants';
 import { useRouter } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
@@ -22,7 +22,7 @@ import type {
 import styled from 'styled-components/native';
 
 const BASE_URL = `${(process.env.EXPO_PUBLIC_WEBVIEW_URL || 'https://moadong.com').replace(/\/$/, '')}/webview/main`;
-const USER_AGENT = getWebViewUserAgent();
+const APPLICATION_NAME = getWebViewApplicationName();
 
 // 네이티브 이벤트의 url·title은 세션 ID 쿼리가 붙은 주소라 넘기지 않는다.
 export type HomeWebViewLoadError =
@@ -272,7 +272,7 @@ export function HomeWebViewScreen({ onError }: HomeWebViewScreenProps) {
           ref={webViewRef}
           style={{ flex: 1 }}
           source={{ uri: url }}
-          userAgent={USER_AGENT}
+          applicationNameForUserAgent={APPLICATION_NAME}
           injectedJavaScriptBeforeContentLoaded={injectedToken}
           onMessage={handleMessage}
           onLoadEnd={handleLoadEnd}
