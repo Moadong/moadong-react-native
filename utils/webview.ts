@@ -3,7 +3,15 @@ import { getMixpanel } from '@/utils/mixpanel';
 import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 
-export const getWebViewUserAgent = (): string => {
+/**
+ * WebView 기본 UA 뒤에 붙일 앱 식별자. `applicationNameForUserAgent` prop에 넣는다.
+ *
+ * `userAgent` prop으로 UA를 통째로 바꾸면 웹 Sentry·분석 도구가 OS와 버전을 못 읽는다.
+ * Android는 이 값을 WebView마다가 아니라 매니저 하나에 두므로, 한 화면이라도 `userAgent`를
+ * 쓰면 다른 화면까지 덮인다. 모든 WebView가 같은 prop을 써야 한다.
+ * 웹은 `MoadongApp/<버전> (<iOS|Android>)` 형식을 정규식으로 읽으므로 형식을 바꾸지 않는다.
+ */
+export const getWebViewApplicationName = (): string => {
   const appVersion = Constants.expoConfig?.version || '1.0.0';
   const platform = Platform.OS === 'ios' ? 'iOS' : 'Android';
   return `MoadongApp/${appVersion} (${platform})`;

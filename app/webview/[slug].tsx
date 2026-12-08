@@ -7,7 +7,7 @@ import { MoaText } from "@/components/moa-text";
 import { useMixpanelContext } from "@/contexts/mixpanel-context";
 import { useWebViewMessageHandler } from "@/hooks/use-webview-message-handler";
 import { ensureAccessToken } from "@/services/auth-token.service";
-import { appendSessionId, buildStudentTokenInjection, getWebViewUserAgent, isWebViewOrigin } from "@/utils/webview";
+import { appendSessionId, buildStudentTokenInjection, getWebViewApplicationName, isWebViewOrigin } from "@/utils/webview";
 import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import React, { useEffect, useMemo, useState } from "react";
@@ -122,7 +122,7 @@ export default function WebViewScreen() {
 
   const injectedToken = buildStudentTokenInjection(baseUrl, studentToken);
 
-  const userAgent = getWebViewUserAgent();
+  const applicationName = getWebViewApplicationName();
 
   const handleBack = () => {
     if (router.canGoBack()) {
@@ -199,7 +199,7 @@ export default function WebViewScreen() {
         {tokenResolved && (
           <StyledWebView
             source={{ uri: url }}
-            userAgent={userAgent}
+            applicationNameForUserAgent={applicationName}
             injectedJavaScriptBeforeContentLoaded={injectedToken}
             onMessage={handleMessage}
             onLoadStart={() => {
