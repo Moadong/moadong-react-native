@@ -9,6 +9,7 @@ import {
   applySelection,
   recoverLocalChoices,
   claimLegacyToken,
+  readPushToken,
 } from '../services/sync-device.ts';
 
 test('Device registration must finish before loading subscriptions', async () => {
@@ -110,4 +111,33 @@ test('The first account retains the migration even when FCM is unavailable until
   assert.equal(await claimLegacyToken(storage, 'first'), 'legacy');
   assert.equal(await claimLegacyToken(storage, 'second'), null);
   assert.equal(await claimLegacyToken(storage, 'first'), 'legacy');
+});
+
+test('An iOS device waiting for APNs can load subscriptions and retry when registration finishes', async () => {
+  let issued = 0;
+  const issue = async () => {
+    issued++;
+    return 'device';
+  };
+  const unregistered = async () => {
+    throw Object.assign(new Error(), { code: 'messaging/unregistered' });
+  };
+  assert.equal(await readPushToken(issue, async () => null), null);
+  assert.equal(await readPushToken(issue, unregistered), null);
+  assert.equal(issued, 0);
+  assert.equal(await readPushToken(unregistered, async () => 'apns'), null);
+  assert.equal(await readPushToken(issue, async () => 'apns'), 'device');
+  assert.equal(issued, 1);
+});
+
+test('Android never waits for APNs and unexpected push errors remain observable', async () => {
+  assert.equal(await readPushToken(async () => 'android'), 'android');
+  const fail = async () => {
+    throw new Error('firebase unavailable');
+  };
+  await assert.rejects(
+    readPushToken(fail, async () => 'apns'),
+    /firebase unavailable/,
+  );
+  await assert.rejects(readPushToken(fail), /firebase unavailable/);
 });

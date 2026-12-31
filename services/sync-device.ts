@@ -56,3 +56,17 @@ export async function claimLegacyToken(
   if (!bound) await storage.setItem('@migration_owner', account);
   return token;
 }
+
+export async function readPushToken(
+  issue: () => Promise<string>,
+  readApns?: () => Promise<string | null>,
+): Promise<string | null> {
+  // iOS에서는 APNs 등록과 FCM 발급 준비 시점이 다를 수 있다.
+  try {
+    if (readApns && !(await readApns())) return null;
+    return await issue();
+  } catch (error) {
+    if (readApns && (error as { code?: string })?.code === 'messaging/unregistered') return null;
+    throw error;
+  }
+}

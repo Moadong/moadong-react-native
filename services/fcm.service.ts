@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { recoverLocalChoices } from './sync-device';
+import { readPushToken, recoverLocalChoices } from './sync-device';
 import { fetchSubscribedClubIdsByAccessToken } from './subscription.service';
 /**
  * Firebase Cloud Messaging (FCM) 서비스
@@ -16,6 +16,7 @@ import {
   deleteToken,
   getToken,
   getAPNSToken,
+  hasPermission,
   onMessage,
   onTokenRefresh,
   requestPermission,
@@ -101,7 +102,7 @@ export const checkNotificationPermission = async (): Promise<{
     const messaging = await ensureMessagingModule();
 
     if (Platform.OS === 'ios') {
-      const status = await messaging.hasPermission();
+      const status = await hasPermission(messaging);
       const granted =
         status === AuthorizationStatus.AUTHORIZED ||
         status === AuthorizationStatus.PROVISIONAL;
@@ -161,31 +162,6 @@ export const requestUserPermission = async (): Promise<boolean> => {
 };
 
 /**
- * APNS 토큰 조회 (iOS 전용)
- */
-export const getApnsToken = async (): Promise<string | null> => {
-  try {
-    if (Platform.OS !== 'ios') {
-      console.log('ℹ️ APNS 토큰은 iOS에서만 사용 가능합니다.');
-      return null;
-    }
-
-    const messaging = await ensureMessagingModule();
-    const apnsToken = await getAPNSToken(messaging);
-
-    if (apnsToken) {
-      return apnsToken;
-    } else {
-      console.warn('⚠️ APNS 토큰을 가져올 수 없습니다.');
-      return null;
-    }
-  } catch (error) {
-    console.error('❌ APNS 토큰 조회 실패:', error);
-    return null;
-  }
-};
-
-/**
  * FCM 토큰 발급 및 메모리 캐싱(앱 실행 중)
  */
 export const getFcmToken = async (): Promise<string | null> => {
@@ -197,11 +173,12 @@ export const getFcmToken = async (): Promise<string | null> => {
 
     console.log('📱 새 FCM 토큰 발급 중...');
     const messaging = await ensureMessagingModule();
-    await messaging.registerDeviceForRemoteMessages();
-    const token = await getToken(messaging);
-
+    const token = await readPushToken(
+      () => getToken(messaging),
+      Platform.OS === 'ios' ? () => getAPNSToken(messaging) : undefined,
+    );
     if (!token) {
-      console.warn('❌ FCM 토큰을 발급받지 못했습니다.');
+      if (__DEV__) console.log('알림 등록 대기 중. 토큰이 준비되면 기기를 연결합니다.');
       return null;
     }
 
@@ -267,71 +244,22 @@ export async function logoutDevice() {
   await Promise.allSettled([logout(previous), resetDevice()]);
 }
 
-/**
- * FCM 초기화 (최초 1회 실행)
- */
-export const initializeFcm = async (options?: { strict?: boolean; promptForPermission?: boolean }): Promise<(() => void) | undefined> => {
-  const strict = options?.strict ?? false;
-  const promptForPermission = options?.promptForPermission ?? false;
-
-  if (initializationPromise && !strict) {
-    return initializationPromise;
-  }
-
-  const promise = (async () => {
-    const hasPermission = promptForPermission
-      ? await requestUserPermission()
-      : (await checkNotificationPermission()).granted;
-
-    // 권한이 없어도 FCM 토큰 발급/전송은 계속 시도한다.
-    if (!hasPermission && __DEV__) {
-      console.log('ℹ️ 알림 권한이 없어도 FCM 토큰 발급을 시도합니다.');
-    }
-
-    if (Platform.OS === 'ios') {
-      await getApnsToken();
-    }
-
-    const initialToken = await getFcmToken();
-    if (!initialToken) {
-      if (strict) {
-        throw new Error('FCM 토큰 발급 실패');
-      }
-      return undefined;
-    }
-
-    const messaging = await ensureMessagingModule();
-    const unsubscribe = onTokenRefresh(messaging, async (newToken) => {
-      currentToken = newToken;
-
-      if (Platform.OS === 'ios') {
-        await getApnsToken();
-      }
-
-      // 회전된 토큰을 서버에 즉시 재등록하지 않으면 이후 /fcm/subscribe가 404로 실패한다.
-      await sendFcmTokenToServer(newToken);
-    });
-
-    return unsubscribe;
-  })();
-
-  if (strict) {
-    try {
-      const result = await promise;
-      initializationPromise = Promise.resolve(result);
-      return result;
-    } catch (error) {
+// 첫 토큰이 늦게 도착해도 수신하도록 발급 시도 전에 리스너를 연결한다.
+// iOS 원격 알림 등록은 Firebase의 기본 자동 등록 설정을 사용한다.
+export const initializeFcm = () => {
+  initializationPromise ??= ensureMessagingModule()
+    .then((messaging) =>
+      onTokenRefresh(messaging, async (newToken) => {
+        if (!session.current()) return;
+        currentToken = newToken;
+        await sendFcmTokenToServer(newToken);
+      }),
+    )
+    .catch((error) => {
       initializationPromise = null;
-      throw error;
-    }
-  }
-
-  initializationPromise = promise.catch((error) => {
-    initializationPromise = null;
-    console.error('❌ FCM 초기화 실패:', error);
-    return undefined;
-  });
-
+      console.error('❌ FCM 초기화 실패:', error);
+      return undefined;
+    });
   return initializationPromise;
 };
 

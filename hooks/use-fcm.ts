@@ -125,7 +125,7 @@ export const useFcm = (enabled: boolean = true) => {
     };
 
     // FCM 초기화
-    initializeFcm({ promptForPermission: false })
+    initializeFcm()
       .catch((error) => {
         console.error('❌ FCM 초기화 중 오류 발생:', error);
       });
