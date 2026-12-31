@@ -101,7 +101,10 @@ export function trackLogin(event: string, provider?: string) {
     const value = (await AsyncStorage.getItem('@access_token')) ? 'existing' : 'new';
     await AsyncStorage.setItem(key, value);
     return value;
-  })();
+  })().catch((error) => {
+    cohort = undefined;
+    throw error;
+  });
   void Promise.all([getMixpanel(), getOrCreateMixpanelSessionId(), cohort])
     .then(async ([mixpanel, id, install]) => {
       if (!mixpanel) return;

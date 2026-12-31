@@ -62,7 +62,8 @@ export function createSession(save: (value: Credentials | null) => Promise<void>
     async end() {
       const previous = current;
       const rotation = inFlight?.source === previous ? inFlight?.rotated : undefined;
-      await set(null);
+      // 저장소 삭제가 실패해도 서버의 갱신 토큰은 폐기해야 한다. 남은 값은 다음 실행의 갱신에서 거절된다.
+      await set(null).catch((error) => console.error('로그인 정보 삭제 실패:', error));
       return rotation ? rotation.catch(() => previous) : previous;
     },
     onLogout(listener: () => void) {

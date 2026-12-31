@@ -58,6 +58,7 @@ function RootLayoutContent() {
   const router = useRouter();
   const needsProfile = useRef(false);
   const pendingRoute = useRef<string | null>(null);
+  const bootstrapRun = useRef(0);
   const [showSplash, setShowSplash] = useState(true);
   const [forceUpdateRequired, setForceUpdateRequired] = useState(false);
   const [forceUpdateChecked, setForceUpdateChecked] = useState(false);
@@ -127,8 +128,16 @@ function RootLayoutContent() {
     setBootstrapStatus('running');
     setBootstrapErrorMessage(undefined);
 
-    const result = await runAppBootstrap();
-    if (!session.current()) throw new LoginRequired();
+    const run = ++bootstrapRun.current;
+    let result: BootstrapResult;
+    try {
+      result = await runAppBootstrap();
+      if (!session.current()) throw new LoginRequired();
+    } catch (error) {
+      // 로그아웃 뒤 늦게 실패한 이전 실행이 새 로그인 상태를 덮지 않게 한다.
+      if (run !== bootstrapRun.current) return;
+      throw error;
+    }
     setBootstrapResult(result);
     bootstrapStatusRef.current = 'success';
     setBootstrapStatus('success');

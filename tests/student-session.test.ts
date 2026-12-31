@@ -69,3 +69,12 @@ test('A failed secure storage write cannot leave a usable login in memory', asyn
 test('A failed login exchange is reported separately from a user cancellation', () => {
   assert.throws(() => readTicket('moadongapp://auth?state=one&error=failed', 'one'));
 });
+
+test('Logout still returns the credential to revoke when secure storage cannot be cleared', async () => {
+  const session = createSession(async (value) => {
+    if (!value) throw Error('keychain unavailable');
+  });
+  await session.set(old);
+  assert.equal((await session.end())?.refreshToken, 'first');
+  assert.equal(session.current(), null);
+});
