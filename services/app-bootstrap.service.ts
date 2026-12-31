@@ -1,8 +1,9 @@
-import { ensureAccessToken } from './auth-token.service';
-import { getJwtSubject } from './auth-token-storage';
+import { resumeLogin } from './auth-token.service';
+import { syncDevice } from './sync-device';
+import { session, getJwtSubject } from './auth-token-storage';
 import { getFcmToken, initializeFcm, sendFcmTokenToServer } from './fcm.service';
 import { fetchSubscribedClubIdsByAccessToken, saveSubscribedClubIdsToStorage } from './subscription.service';
-import { getOrCreateMixpanelSessionId, identifyMixpanel } from '@/utils/mixpanel';
+import { getOrCreateMixpanelSessionId } from '@/utils/mixpanel';
 
 export type BootstrapTimings = Record<string, number>;
 
@@ -14,28 +15,11 @@ export interface BootstrapResult {
   timings: BootstrapTimings;
 }
 
-async function registerFcmToken(): Promise<void> {
+async function registerFcmToken(): Promise<boolean> {
   await initializeFcm({ strict: false, promptForPermission: false });
   const fcmToken = await getFcmToken();
-  if (fcmToken) {
-    await sendFcmTokenToServer(fcmToken);
-  }
-}
-
-async function syncSubscribedClubIds(): Promise<string[]> {
-  const subscribedClubIds = await fetchSubscribedClubIdsByAccessToken();
-  await saveSubscribedClubIdsToStorage(subscribedClubIds);
-  return subscribedClubIds;
-}
-
-async function initializeMixpanelIdentity(subject: string): Promise<string> {
-  const sessionId = await getOrCreateMixpanelSessionId();
-  const identified = await identifyMixpanel(`user:${subject}`);
-  if (!identified) {
-    throw new Error('Mixpanel 초기화에 실패했습니다.');
-  }
-
-  return sessionId;
+  // 알림 권한이 없거나 APNs를 사용할 수 없어도 계정의 기존 목록은 조회한다.
+  return !fcmToken || sendFcmTokenToServer(fcmToken);
 }
 
 export async function runAppBootstrap(): Promise<BootstrapResult> {
@@ -43,7 +27,7 @@ export async function runAppBootstrap(): Promise<BootstrapResult> {
     bootstrapStart: Date.now(),
   };
 
-  const accessToken = await ensureAccessToken();
+  const accessToken = await resumeLogin();
   timings.accessTokenReady = Date.now();
 
   const subject = getJwtSubject(accessToken);
@@ -51,18 +35,18 @@ export async function runAppBootstrap(): Promise<BootstrapResult> {
     throw new Error('JWT에서 식별 가능한 사용자 ID를 찾을 수 없습니다.');
   }
 
-  const [subscribedClubIds, sessionId] = await Promise.all([
-    syncSubscribedClubIds().finally(() => {
-      timings.subscriptionsReady = Date.now();
-    }),
-    initializeMixpanelIdentity(subject).finally(() => {
-      timings.mixpanelReady = Date.now();
-    }),
-    registerFcmToken().finally(() => {
-      timings.fcmReady = Date.now();
-    }),
-  ]);
-
+  const generation = session.generation();
+  const subscribedClubIds = await syncDevice(
+    registerFcmToken,
+    fetchSubscribedClubIdsByAccessToken,
+    async (ids) => {
+      if (generation !== session.generation()) throw new Error('계정이 변경되었습니다.');
+      await saveSubscribedClubIdsToStorage(ids);
+    },
+  );
+  timings.subscriptionsReady = Date.now();
+  const sessionId = await getOrCreateMixpanelSessionId();
+  if (generation !== session.generation()) throw new Error('계정이 변경되었습니다.');
   timings.bootstrapEnd = Date.now();
 
   return {

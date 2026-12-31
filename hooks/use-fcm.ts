@@ -1,3 +1,4 @@
+import { firstNotification } from '@/services/notification-response';
 import Constants from 'expo-constants';
 import { useEffect } from 'react';
 import { Platform } from 'react-native';
@@ -47,8 +48,6 @@ const trackNotificationOpened = (
   request: Notifications.NotificationRequest,
   data?: Record<string, any>,
 ) => {
-  if (trackedNotificationIds.has(request.identifier)) return;
-  trackedNotificationIds.add(request.identifier);
 
   const action = asString(data?.action);
   const clubId = asString(data?.clubId);
@@ -70,6 +69,8 @@ const handleNotificationResponse = (
   handleNotificationData: (data?: Record<string, any>) => void,
 ) => {
   const { request } = response.notification;
+  if (!firstNotification(trackedNotificationIds, request.identifier)) return;
+  void Notifications.clearLastNotificationResponseAsync().catch(() => {});
   const data = extractNotificationData(request);
   trackNotificationOpened(request, data);
   handleNotificationData(data);
@@ -89,7 +90,7 @@ export const useFcm = (enabled: boolean = true) => {
       return;
     }
 
-    let tokenUnsubscribe: (() => void) | undefined;
+    let cancelled = false;
     let messageUnsubscribe: (() => void) | undefined;
     let notificationUnsubscribe: Notifications.Subscription | undefined;
 
@@ -125,9 +126,6 @@ export const useFcm = (enabled: boolean = true) => {
 
     // FCM 초기화
     initializeFcm({ promptForPermission: false })
-      .then((cleanup) => {
-        tokenUnsubscribe = cleanup;
-      })
       .catch((error) => {
         console.error('❌ FCM 초기화 중 오류 발생:', error);
       });
@@ -150,7 +148,7 @@ export const useFcm = (enabled: boolean = true) => {
     // 알림 클릭(앱 열림) 처리
     Notifications.getLastNotificationResponseAsync()
       .then((response) => {
-        if (response?.notification?.request) {
+        if (!cancelled && response?.notification?.request) {
           handleNotificationResponse(response, handleNotificationData);
         }
       })
@@ -163,9 +161,7 @@ export const useFcm = (enabled: boolean = true) => {
     });
 
     return () => {
-      if (tokenUnsubscribe) {
-        tokenUnsubscribe();
-      }
+      cancelled = true;
       if (messageUnsubscribe) {
         messageUnsubscribe();
       }

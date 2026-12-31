@@ -23,7 +23,7 @@ export const getOrCreateMixpanelSessionId = async (): Promise<string> => {
 
     const newSessionId = generateSessionId();
     await AsyncStorage.setItem(SESSION_ID_KEY, newSessionId);
-    console.log('[Mixpanel] 새 Session ID 생성:', newSessionId);
+
     return newSessionId;
   } catch (error) {
     console.error('[Mixpanel] Session ID 로드/저장 실패:', error);
@@ -91,21 +91,21 @@ export const getMixpanel = async (): Promise<Mixpanel | null> => {
   }
 };
 
-export const identifyMixpanel = async (distinctId: string): Promise<boolean> => {
-  if (!distinctId) {
-    return false;
-  }
-
-  const mixpanel = await getMixpanel();
-  if (!mixpanel) {
-    return false;
-  }
-
-  try {
-    await mixpanel.identify(distinctId);
-    return true;
-  } catch (error) {
-    console.error('[Mixpanel] identify 실패:', error);
-    return false;
-  }
-};
+// 로그인 전후 같은 설치 ID를 사용한다. 분석 SDK 실패가 학생 로그인을 막지 않는다.
+let cohort: Promise<string> | undefined;
+export function trackLogin(event: string, provider?: string) {
+  cohort ??= (async () => {
+    const key = '@login_cohort';
+    const saved = await AsyncStorage.getItem(key);
+    if (saved) return saved;
+    const value = (await AsyncStorage.getItem('@access_token')) ? 'existing' : 'new';
+    await AsyncStorage.setItem(key, value);
+    return value;
+  })();
+  void Promise.all([getMixpanel(), getOrCreateMixpanelSessionId(), cohort])
+    .then(async ([mixpanel, id, install]) => {
+      if (!mixpanel) return;
+      await mixpanel.identify(id);
+      mixpanel.track(event, { install, ...(provider && { provider }) });
+    }).catch(() => {});
+}

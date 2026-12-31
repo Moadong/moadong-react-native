@@ -1,3 +1,4 @@
+import { handleSessionMessage } from '@/services/webview-session';
 import { useHomeWebViewPreloadContext } from '@/contexts/home-webview-preload-context';
 import { useMixpanelContext } from '@/contexts/mixpanel-context';
 import { useSubscribedClubsContext } from '@/contexts/subscribed-clubs-context';
@@ -48,7 +49,7 @@ export function HomeWebViewScreen({ onError }: HomeWebViewScreenProps) {
   const { subscribedClubIds, toggleSubscribe } = useSubscribedClubsContext();
 
   // 웹의 첫 API 호출 전에 토큰이 준비돼 있어야 하므로, 조회가 끝난 뒤에 웹뷰를 렌더한다.
-  // 발급에 실패하면 주입 없이 렌더하고 웹이 자체 토큰으로 폴백한다.
+  // 주입이 늦어지면 웹은 앱 브리지로 같은 세션을 요청한다.
   useEffect(() => {
     let cancelled = false;
     ensureAccessToken()
@@ -98,7 +99,10 @@ export function HomeWebViewScreen({ onError }: HomeWebViewScreenProps) {
   const handleMessage = useCallback(
     async (event: WebViewMessageEvent) => {
       try {
-        const { type, payload } = JSON.parse(event.nativeEvent.data);
+        if (!isWebViewOrigin(event.nativeEvent.url)) return;
+        const message = JSON.parse(event.nativeEvent.data);
+        if (handleSessionMessage(event.nativeEvent.url, message, webViewRef.current)) return;
+        const { type, payload } = message;
 
         switch (type) {
           case 'REQUEST_SUBSCRIBE_STATE':
@@ -112,7 +116,7 @@ export function HomeWebViewScreen({ onError }: HomeWebViewScreenProps) {
               type: 'SUBSCRIBE_RESULT',
               payload: {
                 clubId: payload.clubId,
-                subscribed: result.needsPermission ? wasSubscribed : !wasSubscribed,
+                subscribed: result.subscribed ?? wasSubscribed,
                 needsPermission: result.needsPermission,
               },
             });

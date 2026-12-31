@@ -14,7 +14,7 @@ import { Platform } from 'react-native';
 export const getWebViewApplicationName = (): string => {
   const appVersion = Constants.expoConfig?.version || '1.0.0';
   const platform = Platform.OS === 'ios' ? 'iOS' : 'Android';
-  return `MoadongApp/${appVersion} (${platform})`;
+  return `MoadongApp/${appVersion} (${platform}) MoadongSession/1`;
 };
 
 export const appendSessionId = (url: string, sessionId: string): string => {
@@ -60,6 +60,7 @@ export const buildStudentTokenInjection = (
          } catch (e) {
            return;
          }
+         window.__MOADONG_APP_SESSION__ = true;
          window.__MOADONG_STUDENT_TOKEN__ = ${JSON.stringify(token)};
        })(); true;`;
 };

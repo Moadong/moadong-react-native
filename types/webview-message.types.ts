@@ -28,6 +28,7 @@ export type WebViewMessage =
 // WebView 메시지 이벤트 타입 (react-native-webview)
 export interface WebViewMessageEvent {
   nativeEvent: {
+    url: string;
     data: string;
   };
 }

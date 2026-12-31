@@ -1,3 +1,6 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { recoverLocalChoices } from './sync-device';
+import { fetchSubscribedClubIdsByAccessToken } from './subscription.service';
 /**
  * Firebase Cloud Messaging (FCM) 서비스
  * - Firebase 앱 초기화 보장
@@ -10,6 +13,7 @@ import {
   AuthorizationStatus,
   FirebaseMessagingTypes,
   getMessaging,
+  deleteToken,
   getToken,
   getAPNSToken,
   onMessage,
@@ -22,6 +26,8 @@ import { PermissionsAndroid, Platform } from 'react-native';
 
 import { firebaseConfig } from '@/constants/firebase-config';
 import { authApi } from './api';
+import { finishMigration, legacyToken, session } from './auth-token-storage';
+import { logout } from './auth-token.service';
 
 // Firebase App 타입
 type FirebaseApp = any;
@@ -42,6 +48,7 @@ let messagingModule: FirebaseMessagingTypes.Module | null = null;
 let initializationPromise: Promise<(() => void) | undefined> | null = null;
 let currentToken: string | null = null;
 let lastSyncedToken: string | null = null;
+let lastSyncedVersion = -1;
 
 /**
  * Firebase 앱 초기화 (최초 1회)
@@ -167,8 +174,6 @@ export const getApnsToken = async (): Promise<string | null> => {
     const apnsToken = await getAPNSToken(messaging);
 
     if (apnsToken) {
-      console.log('🍎 APNS Device Token:', apnsToken);
-      console.log('🍎 APNS Token (처음 20자):', apnsToken.substring(0, 20) + '...');
       return apnsToken;
     } else {
       console.warn('⚠️ APNS 토큰을 가져올 수 없습니다.');
@@ -213,19 +218,54 @@ export const getFcmToken = async (): Promise<string | null> => {
  * 서버에 FCM 토큰 등록
  */
 export const sendFcmTokenToServer = async (token: string): Promise<boolean> => {
-  if (!token || token === lastSyncedToken) {
-    return true;
-  }
-
+  const version = session.generation();
+  if (!token || !session.current()) return false;
+  if (version === lastSyncedVersion && token === lastSyncedToken) return true;
   try {
-    await authApi.put('/api/student/fcm-token', { fcmToken: token });
+    const previousAccessToken = await legacyToken();
+    if (version !== session.generation()) return false;
+    const result = await authApi.put<{data: { previousDeviceMatched?: boolean }}>('/api/student/fcm-token', {
+      fcmToken: token, previousAccessToken,
+    });
+    if (version !== session.generation()) return false;
+    // 기기 토큰이 이미 바뀌었다면 등록 성공만으로 이전 구독이 연결됐다고 판단하지 않는다.
+    if (previousAccessToken) {
+      let restored = result.data.previousDeviceMatched;
+      if (!restored) {
+        const saved = await AsyncStorage.getItem('@subscribed_clubs');
+        const current = await fetchSubscribedClubIdsByAccessToken();
+        if (session.generation() !== version) return false;
+        restored = await recoverLocalChoices(current, saved, async clubIds => {
+          await authApi.put('/api/v2/fcm/subscribe', { fcmToken: token, clubIds });
+        });
+      }
+      if (session.generation() !== version) return false;
+      if (restored) await finishMigration();
+    }
     lastSyncedToken = token;
+    lastSyncedVersion = version;
     return true;
   } catch (error) {
-    console.error('❌ FCM 토큰 서버 전송 실패:', error);
+    if ((error as { status?: number }).status === 409 && version === session.generation()) {
+      // 로그아웃 중 네트워크가 끊겼거나 이 설치가 다른 계정에 연결되어 있다.
+      await resetDevice();
+    }
     return false;
   }
 };
+
+async function resetDevice() {
+  lastSyncedToken = currentToken = null;
+  const release = await initializationPromise;
+  release?.();
+  initializationPromise = null;
+  await deleteToken(await ensureMessagingModule());
+}
+
+export async function logoutDevice() {
+  const previous = currentToken;
+  await Promise.allSettled([logout(previous), resetDevice()]);
+}
 
 /**
  * FCM 초기화 (최초 1회 실행)

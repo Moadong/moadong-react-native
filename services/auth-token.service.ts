@@ -1,81 +1,74 @@
-import { publicApi } from './api';
-import { getStoredAccessToken, resolveAuthSubject, saveAccessToken } from './auth-token-storage';
+import * as Crypto from 'expo-crypto';
+import * as WebBrowser from 'expo-web-browser';
+import { publicApi, refreshAccessToken } from './api';
+import { getJwtSubject, restoreSession, session } from './auth-token-storage';
+import { readTicket, type Credentials } from './student-session';
 
-type IssueAccessTokenResponse =
-  | {
-      statuscode?: string;
-      message?: string;
-      data?: { accessToken?: string };
-    }
-  | { accessToken?: string; token?: string }
-  | { data?: { accessToken?: string; token?: string } };
+export type Provider = 'kakao' | 'google' | 'apple';
+export class LoginRequired extends Error {}
+const BASE = '/auth/student/oauth/app/';
+const RETURN_URL = 'moadongapp://auth';
 
-type IssueAccessTokenPayload = {
-  sub: string;
-  iat: number;
-};
-
-function extractAccessToken(response: IssueAccessTokenResponse): string | null {
-  const payload = response as any;
-  if (!payload || typeof payload !== 'object') {
-    return null;
-  }
-
-  const directToken =
-    typeof payload.accessToken === 'string'
-      ? payload.accessToken
-      : typeof payload.token === 'string'
-        ? payload.token
-        : null;
-
-  if (directToken) {
-    return directToken;
-  }
-
-  if (payload.data && typeof payload.data === 'object') {
-    if (typeof payload.data.accessToken === 'string') {
-      return payload.data.accessToken;
-    }
-    if (typeof payload.data.token === 'string') {
-      return payload.data.token;
-    }
-  }
-
-  return null;
-}
-
-export async function issueAccessToken(): Promise<string> {
-  const payload: IssueAccessTokenPayload = {
-    sub: await resolveAuthSubject(),
-    iat: Math.floor(Date.now() / 1000),
-  };
-
-  const response = await publicApi.post<IssueAccessTokenResponse>('/auth/student', payload);
-  const token = extractAccessToken(response);
-
-  if (!token) {
-    throw new Error('Access Token 발급 응답에 토큰이 없습니다.');
-  }
-
-  await saveAccessToken(token);
-  return token;
-}
-
-let issuePromise: Promise<string> | null = null;
-
-export async function ensureAccessToken(): Promise<string> {
-  const storedToken = await getStoredAccessToken();
-  if (storedToken) {
-    return storedToken;
-  }
-
-  // 첫 실행 시 부트스트랩과 웹뷰가 동시에 호출하면 서로 다른 sub/토큰이 발급되어
-  // 앱 신원과 웹뷰 신원이 갈린다. 발급은 항상 한 번만 수행한다.
-  if (!issuePromise) {
-    issuePromise = issueAccessToken().finally(() => {
-      issuePromise = null;
+export async function login(provider: Provider) {
+  const verifier = Crypto.randomUUID() + Crypto.randomUUID();
+  const digest = await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, verifier, {
+    encoding: Crypto.CryptoEncoding.BASE64,
+  });
+  const challenge = digest.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const {
+    data: { state },
+  } = await publicApi.post<{ data: { state: string } }>(BASE + 'start', { provider, challenge });
+  const origin = process.env.EXPO_PUBLIC_WEBVIEW_URL || 'https://moadong.com';
+  const url = new URL('/login/app', origin);
+  url.searchParams.set('provider', provider);
+  url.searchParams.set('state', state);
+  let completed = false;
+  try {
+    const result = await WebBrowser.openAuthSessionAsync(url.toString(), RETURN_URL);
+    if (result.type !== 'success') return null;
+    const ticket = readTicket(result.url, state);
+    if (!ticket) return null;
+    const { data } = await publicApi.post<{ data: Credentials & { isNewUser: boolean } }>(BASE + 'exchange', {
+      ticket,
+      verifier,
     });
+    if (!data?.refreshToken || !getJwtSubject(data.accessToken)) throw new Error('로그인 응답 오류');
+    await session.set(data);
+    completed = true;
+    return data;
+  } finally {
+    if (!completed)
+      await publicApi.post(BASE + 'cancel', { state, verifier }, { timeout: 2500 }).catch(() => {});
   }
+}
 
-  return issuePromise;
+export async function ensureAccessToken() {
+  const current = session.current();
+  if (!current) throw new LoginRequired();
+  return current.accessToken;
+}
+
+export async function resumeLogin() {
+  if (session.current()) return ensureAccessToken();
+  await restoreSession();
+  const previous = await ensureAccessToken();
+  try {
+    return await refreshAccessToken(previous);
+  } catch (error) {
+    if (!session.current()) throw new LoginRequired();
+    throw error;
+  }
+}
+
+export async function logout(fcmToken: string | null) {
+  const previous = await session.end();
+  if (!previous) return;
+  await Promise.allSettled([
+    publicApi.post(BASE + 'logout', { refreshToken: previous.refreshToken }),
+    fcmToken &&
+      publicApi.delete('/api/student/fcm-token', {
+        data: { fcmToken },
+        headers: { Authorization: 'Bearer ' + previous.accessToken },
+      }),
+  ]);
 }

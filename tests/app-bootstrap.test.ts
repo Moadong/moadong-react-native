@@ -1,0 +1,113 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { redirectSystemPath } from '../app/+native-intent.ts';
+import { createRequire } from 'node:module';
+import { firstNotification } from '../services/notification-response.ts';
+import { pendingStudentPath } from '../services/student-links.ts';
+import {
+  syncDevice,
+  applySelection,
+  recoverLocalChoices,
+  claimLegacyToken,
+} from '../services/sync-device.ts';
+
+test('Device registration must finish before loading subscriptions', async () => {
+  const calls: string[] = [];
+  await syncDevice(
+    async () => {
+      await Promise.resolve();
+      calls.push('device');
+      return true;
+    },
+    async () => {
+      calls.push('load');
+      return ['a'];
+    },
+    async (ids) => {
+      calls.push(...ids);
+    },
+  );
+  assert.deepEqual(calls, ['device', 'load', 'a']);
+});
+test('Failed registration or read cannot replace cached clubs with an empty array', async () => {
+  let saved = false;
+  for (const registered of [true, false]) {
+    await assert.rejects(
+      syncDevice(
+        async () => registered,
+        async () => {
+          throw Error('offline');
+        },
+        async () => {
+          saved = true;
+        },
+      ),
+    );
+  }
+  assert.equal(saved, false);
+});
+
+test('Application and feedback links open their internal path after login', () => {
+  for (const path of ['/application/club/form', '/feedback/letters/letter']) {
+    assert.equal(
+      redirectSystemPath({ path: 'https://www.moadong.com' + path, initial: true }),
+      '/webview/internal?path=' + encodeURIComponent(path),
+    );
+  }
+  assert.equal(redirectSystemPath({ path: 'moadongapp://auth?ticket=abc', initial: false }), '');
+});
+
+test('Delayed device registration preserves the server list during edits', () => {
+  assert.deepEqual(applySelection(['B', 'C'], 'A', true), ['B', 'C', 'A']);
+  assert.deepEqual(applySelection(['B', 'C'], 'B', false), ['C']);
+});
+test('Do not reopen the last notification after logout', () => {
+  const seen = new Set<string>();
+  assert.equal(firstNotification(seen, 'one'), true);
+  assert.equal(firstNotification(seen, 'one'), false);
+});
+test('Android app links must not capture the browser login callback', () => {
+  const config = createRequire(import.meta.url)('../app.config.js')();
+  const routes = config.android.intentFilters[0].data;
+  assert.equal(
+    routes.some((route: { pathPrefix?: string }) => '/login/callback'.startsWith(route.pathPrefix ?? '')),
+    false,
+  );
+});
+
+test('A rotated device can replay only this installation’s known club choices once', async () => {
+  const writes: string[][] = [];
+  const write = async (ids: string[]) => {
+    writes.push(ids);
+  };
+  assert.equal(await recoverLocalChoices(['B', 'C'], '["A","B"]', write), true);
+  assert.deepEqual(writes, [['B', 'C', 'A']]);
+  assert.equal(await recoverLocalChoices(['B', 'C', 'A'], '["A","B"]', write), true);
+  assert.equal(await recoverLocalChoices(['B', 'C'], null, write), false);
+  assert.equal(await recoverLocalChoices(['B', 'C'], '[]', write), false);
+  assert.equal(writes.length, 1);
+});
+
+test('Retain a shared destination while the navigator is locked, never a provider response or external site', () => {
+  assert.equal(
+    pendingStudentPath('moadongapp:///webview/internal?path=%2Fapplication%2F1%2F2'),
+    '/webview/internal?path=%2Fapplication%2F1%2F2',
+  );
+  assert.equal(pendingStudentPath('https://www.moadong.com/clubDetail/test'), '/clubDetail/test');
+  assert.equal(pendingStudentPath('moadongapp://auth?ticket=example'), null);
+  assert.equal(pendingStudentPath('moadongapp:///webview/internal?path=%2F%2Fother.com'), null);
+  assert.equal(pendingStudentPath('https://other.com/clubDetail/test'), null);
+});
+
+test('The first account retains the migration even when FCM is unavailable until another login', async () => {
+  const values = new Map([['@access_token', 'legacy']]);
+  const storage = {
+    getItem: async (key: string) => values.get(key) ?? null,
+    setItem: async (key: string, value: string) => {
+      values.set(key, value);
+    },
+  };
+  assert.equal(await claimLegacyToken(storage, 'first'), 'legacy');
+  assert.equal(await claimLegacyToken(storage, 'second'), null);
+  assert.equal(await claimLegacyToken(storage, 'first'), 'legacy');
+});

@@ -2,6 +2,8 @@
  * 구독 동아리 전역 상태 관리 Context
  */
 
+import { session } from '@/services/auth-token-storage';
+import { applySelection } from '@/services/sync-device';
 import { authApi } from '@/services/api';
 import {
   checkNotificationPermission,
@@ -10,6 +12,7 @@ import {
   sendFcmTokenToServer,
 } from '@/services/fcm.service';
 import {
+  fetchSubscribedClubIdsByAccessToken,
   loadSubscribedClubIdsFromStorage,
   saveSubscribedClubIdsToStorage,
 } from '@/services/subscription.service';
@@ -21,7 +24,7 @@ import React, { createContext, useCallback, useContext, useEffect, useState } fr
 interface SubscribedClubsContextType {
   subscribedClubIds: string[];
   isSubscribed: (clubId: string) => boolean;
-  toggleSubscribe: (clubId: string) => Promise<{ needsPermission: boolean }>;
+  toggleSubscribe: (clubId: string) => Promise<{ needsPermission: boolean; subscribed?: boolean }>;
   syncWithServer: () => Promise<void>;
   loading: boolean;
 }
@@ -90,20 +93,17 @@ export function SubscribedClubsProvider({
       }
 
       // subscribe 엔드포인트는 토큰이 사전 등록되어 있어야 함. 미등록 시 404를 막기 위한 가드.
-      await sendFcmTokenToServer(fcmToken);
+      if (!(await sendFcmTokenToServer(fcmToken))) throw new Error('기기 등록 실패');
 
-      await authApi.put('/api/v2/fcm/subscribe', {
-        fcmToken,
-        clubIds: subscribedClubIds,
-      });
-
-      console.log('✅ 구독 목록 서버 동기화 완료');
+      const ids = await fetchSubscribedClubIdsByAccessToken();
+      await saveSubscribedClubs(ids);
+      setSubscribedClubIds(ids);
     } catch (error) {
       console.error('❌ 구독 목록 동기화 실패:', error);
     } finally {
       setLoading(false);
     }
-  }, [subscribedClubIds]);
+  }, [saveSubscribedClubs]);
 
   /**
    * 특정 동아리 구독 여부 확인
@@ -115,7 +115,8 @@ export function SubscribedClubsProvider({
   /**
    * 구독 토글
    */
-  const toggleSubscribe = useCallback(async (clubId: string): Promise<{ needsPermission: boolean }> => {
+  const toggleSubscribe = useCallback(async (clubId: string): Promise<{ needsPermission: boolean; subscribed?: boolean }> => {
+    const generation = session.generation();
     const isCurrentlySubscribed = subscribedClubIds.includes(clubId);
     
     // 구독 추가 시도인 경우에만 권한 체크
@@ -139,38 +140,22 @@ export function SubscribedClubsProvider({
       }
     }
 
-    const newClubIds = isCurrentlySubscribed
-      ? subscribedClubIds.filter((id) => id !== clubId)
-      : [...subscribedClubIds, clubId];
-
-    // 상태 즉시 업데이트 (UI 반응성)
-    setSubscribedClubIds(newClubIds);
-
-    // 로컬 스토리지에 저장
-    await saveSubscribedClubs(newClubIds);
-
-    // 서버와 동기화 (비동기)
     try {
       const fcmToken = await getFcmToken();
-      if (!fcmToken) {
-        console.warn('⚠️ FCM 토큰이 없어 동기화를 건너뜁니다.');
-        return { needsPermission: false };
+      if (generation !== session.generation() || !fcmToken || !(await sendFcmTokenToServer(fcmToken))) {
+        throw new Error('기기 등록 실패');
       }
-
-      // subscribe 엔드포인트는 토큰이 사전 등록되어 있어야 함. 미등록 시 404를 막기 위한 가드.
-      await sendFcmTokenToServer(fcmToken);
-
-      await authApi.put('/api/v2/fcm/subscribe', {
-        fcmToken,
-        clubIds: newClubIds,
-      });
-
-      console.log('✅ 구독 변경 서버 동기화 완료');
-    } catch (error) {
-      console.error('❌ 구독 변경 동기화 실패:', error);
+      const latest = await fetchSubscribedClubIdsByAccessToken();
+      if (generation !== session.generation()) throw new Error('계정 변경');
+      const clubIds = applySelection(latest, clubId, !isCurrentlySubscribed);
+      await authApi.put('/api/v2/fcm/subscribe', { fcmToken, clubIds });
+      if (generation !== session.generation()) throw new Error('계정 변경');
+      setSubscribedClubIds(clubIds);
+      await saveSubscribedClubs(clubIds);
+      return { needsPermission: false, subscribed: !isCurrentlySubscribed };
+    } catch {
+      return { needsPermission: false, subscribed: isCurrentlySubscribed };
     }
-    
-    return { needsPermission: false };
   }, [subscribedClubIds, saveSubscribedClubs]);
 
   /**
