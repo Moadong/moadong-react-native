@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { readPushToken, recoverLocalChoices } from './sync-device';
+import { readPushToken, recoverLocalChoices, shareInFlight } from './sync-device';
 import { fetchSubscribedClubIdsByAccessToken } from './subscription.service';
 /**
  * Firebase Cloud Messaging (FCM) 서비스
@@ -50,6 +50,10 @@ let initializationPromise: Promise<(() => void) | undefined> | null = null;
 let currentToken: string | null = null;
 let lastSyncedToken: string | null = null;
 let lastSyncedVersion = -1;
+const pendingRegistrations = new Map<string, Promise<boolean>>();
+const registrationListeners = new Set<() => void>();
+let recoveredVersion = -1;
+let refreshedVersion = -1;
 
 /**
  * Firebase 앱 초기화 (최초 1회)
@@ -193,8 +197,13 @@ export const getFcmToken = async (): Promise<string | null> => {
 
 /**
  * 서버에 FCM 토큰 등록
+ * 새 토큰은 발급 결과와 onTokenRefresh로 동시에 들어온다. 같은 요청이 겹치면 서버가 쓰기 충돌(409)을
+ * 반환하고 앱이 토큰을 폐기하므로 진행 중인 등록을 공유한다.
  */
-export const sendFcmTokenToServer = async (token: string): Promise<boolean> => {
+export const sendFcmTokenToServer = (token: string): Promise<boolean> =>
+  shareInFlight(pendingRegistrations, `${session.generation()}:${token}`, () => registerDevice(token));
+
+const registerDevice = async (token: string): Promise<boolean> => {
   const version = session.generation();
   if (!token || !session.current()) return false;
   if (version === lastSyncedVersion && token === lastSyncedToken) return true;
@@ -223,20 +232,43 @@ export const sendFcmTokenToServer = async (token: string): Promise<boolean> => {
     lastSyncedVersion = version;
     return true;
   } catch (error) {
-    if ((error as { status?: number }).status === 409 && version === session.generation()) {
-      // 로그아웃 중 네트워크가 끊겼거나 이 설치가 다른 계정에 연결되어 있다.
-      await resetDevice();
-    }
-    return false;
+    if ((error as { status?: number }).status !== 409 || version !== session.generation()) return false;
+    return reconnectDevice(token, version);
   }
 };
 
-async function resetDevice() {
+// 로그아웃 중 네트워크가 끊겼거나 이 설치가 다른 계정에 연결되어 있으면 새 토큰으로 다시 연결한다.
+// 충돌이 계속될 때 토큰을 반복해서 폐기하지 않도록 로그인마다 한 번만 시도한다.
+async function reconnectDevice(token: string, version: number): Promise<boolean> {
+  // 요청하는 사이 토큰이 바뀌었다면 유효한 새 토큰을 지우지 않고 그 등록 결과를 따른다.
+  if (currentToken && currentToken !== token) return sendFcmTokenToServer(currentToken);
+  await discardToken();
+  if (recoveredVersion === version) return false;
+  recoveredVersion = version;
+  const next = await getFcmToken();
+  if (next === token || version !== session.generation()) return false;
+  return !next || sendFcmTokenToServer(next);
+}
+
+async function discardToken() {
   lastSyncedToken = currentToken = null;
+  await deleteToken(await ensureMessagingModule());
+}
+
+async function resetDevice() {
   const release = await initializationPromise;
   release?.();
   initializationPromise = null;
-  await deleteToken(await ensureMessagingModule());
+  await discardToken();
+}
+
+export function onDeviceRegistered(listener: () => void) {
+  registrationListeners.add(listener);
+  // 화면이 준비되기 전에 끝난 등록도 놓치지 않는다.
+  if (refreshedVersion === session.generation()) listener();
+  return () => {
+    registrationListeners.delete(listener);
+  };
 }
 
 export async function logoutDevice() {
@@ -250,9 +282,13 @@ export const initializeFcm = () => {
   initializationPromise ??= ensureMessagingModule()
     .then((messaging) =>
       onTokenRefresh(messaging, async (newToken) => {
-        if (!session.current()) return;
         currentToken = newToken;
-        await sendFcmTokenToServer(newToken);
+        if (!session.current()) return;
+        const version = session.generation();
+        const registered = await sendFcmTokenToServer(newToken).catch(() => false);
+        if (!registered || version !== session.generation()) return;
+        refreshedVersion = version;
+        registrationListeners.forEach((listener) => listener());
       }),
     )
     .catch((error) => {

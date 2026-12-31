@@ -70,3 +70,18 @@ export async function readPushToken(
     throw error;
   }
 }
+
+export function shareInFlight<T>(pending: Map<string, Promise<T>>, key: string, run: () => Promise<T>) {
+  const request = pending.get(key) ?? run().finally(() => pending.delete(key));
+  pending.set(key, request);
+  return request;
+}
+
+export function createQueue() {
+  let tail: Promise<unknown> = Promise.resolve();
+  return <T>(run: () => Promise<T>): Promise<T> => {
+    const result = tail.then(run);
+    tail = result.catch(() => {});
+    return result;
+  };
+}

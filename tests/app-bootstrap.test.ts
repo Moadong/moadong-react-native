@@ -10,6 +10,8 @@ import {
   recoverLocalChoices,
   claimLegacyToken,
   readPushToken,
+  shareInFlight,
+  createQueue,
 } from '../services/sync-device.ts';
 
 test('Device registration must finish before loading subscriptions', async () => {
@@ -140,4 +142,42 @@ test('Android never waits for APNs and unexpected push errors remain observable'
     /firebase unavailable/,
   );
   await assert.rejects(readPushToken(fail), /firebase unavailable/);
+});
+
+test('A token refresh during registration shares the same request and can retry after it finishes', async () => {
+  const pending = new Map<string, Promise<boolean>>();
+  let requests = 0;
+  const register = async () => {
+    requests++;
+    await Promise.resolve();
+    return requests > 1;
+  };
+  const results = await Promise.all([
+    shareInFlight(pending, '1:device', register),
+    shareInFlight(pending, '1:device', register),
+  ]);
+  assert.deepEqual(results, [false, false]);
+  assert.equal(requests, 1);
+  assert.equal(await shareInFlight(pending, '1:device', register), true);
+  await Promise.all([
+    shareInFlight(pending, '1:device', register),
+    shareInFlight(pending, '2:device', register),
+  ]);
+  assert.equal(requests, 4);
+});
+
+test('Overlapping subscription edits apply in order so neither choice is lost', async () => {
+  const edit = createQueue();
+  let server: string[] = [];
+  const toggle = (clubId: string) =>
+    edit(async () => {
+      const latest = [...server];
+      await Promise.resolve();
+      server = applySelection(latest, clubId, true);
+    });
+  const failed = edit(async () => {
+    throw new Error('offline');
+  });
+  await Promise.all([assert.rejects(failed), toggle('A'), toggle('B')]);
+  assert.deepEqual(server, ['A', 'B']);
 });
