@@ -8,7 +8,7 @@ import { MoaText } from "@/components/moa-text";
 import { useMixpanelContext } from "@/contexts/mixpanel-context";
 import { useWebViewMessageHandler } from "@/hooks/use-webview-message-handler";
 import { ensureAccessToken } from "@/services/auth-token.service";
-import { appendSessionId, buildStudentTokenInjection, getWebViewApplicationName, isWebViewOrigin } from "@/utils/webview";
+import { appendSessionId, buildStudentTokenInjection, getWebViewApplicationName, isWebViewOrigin, WEBVIEW_URL } from "@/utils/webview";
 import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import React, { useEffect, useMemo, useState } from "react";
@@ -17,8 +17,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
 import styled from "styled-components/native";
 
-const webviewUrl =
-  process.env.EXPO_PUBLIC_WEBVIEW_URL || "https://moadong.com";
+const webviewUrl = WEBVIEW_URL;
 
 const pageConfig: Record<
   string,

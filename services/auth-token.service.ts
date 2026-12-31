@@ -2,6 +2,7 @@ import * as Crypto from 'expo-crypto';
 import * as WebBrowser from 'expo-web-browser';
 import { publicApi, refreshAccessToken } from './api';
 import { getJwtSubject, restoreSession, session } from './auth-token-storage';
+import { canonicalWebUrl } from './student-links';
 import { readTicket, type Credentials } from './student-session';
 
 export type Provider = 'kakao' | 'google' | 'apple';
@@ -18,7 +19,7 @@ export async function login(provider: Provider) {
   const {
     data: { state },
   } = await publicApi.post<{ data: { state: string } }>(BASE + 'start', { provider, challenge });
-  const origin = process.env.EXPO_PUBLIC_WEBVIEW_URL || 'https://moadong.com';
+  const origin = canonicalWebUrl(process.env.EXPO_PUBLIC_WEBVIEW_URL);
   const url = new URL('/login/app', origin);
   url.searchParams.set('provider', provider);
   url.searchParams.set('state', state);

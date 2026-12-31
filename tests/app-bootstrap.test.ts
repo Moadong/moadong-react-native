@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { redirectSystemPath } from '../app/+native-intent.ts';
 import { createRequire } from 'node:module';
 import { firstNotification } from '../services/notification-response.ts';
-import { pendingStudentPath } from '../services/student-links.ts';
+import { canonicalWebUrl, pendingStudentPath } from '../services/student-links.ts';
 import {
   syncDevice,
   applySelection,
@@ -180,4 +180,21 @@ test('Overlapping subscription edits apply in order so neither choice is lost', 
   });
   await Promise.all([assert.rejects(failed), toggle('A'), toggle('B')]);
   assert.deepEqual(server, ['A', 'B']);
+});
+
+test('Shared content links keep their query and fragment', () => {
+  for (const path of ['/subscriptions?source=share', '/subscriptions#saved']) {
+    assert.equal(
+      pendingStudentPath('https://www.moadong.com' + path),
+      '/webview/internal?path=' + encodeURIComponent(path),
+    );
+  }
+  assert.equal(pendingStudentPath('https://www.moadong.com/subscriptionsfake'), null);
+});
+
+test('The app compares origins against the address moadong.com redirects to', () => {
+  assert.equal(canonicalWebUrl(undefined), 'https://www.moadong.com');
+  assert.equal(canonicalWebUrl('https://moadong.com/'), 'https://www.moadong.com');
+  assert.equal(canonicalWebUrl('https://www.moadong.com'), 'https://www.moadong.com');
+  assert.equal(canonicalWebUrl('https://develop.moadong.com'), 'https://develop.moadong.com');
 });

@@ -1,6 +1,10 @@
 const content =
-  /^\/(application|feedback|subscriptions|promotions|clubDetail|club|club-union|introduce|recruit|peace|game|runner|menu)(\/|$)/;
+  /^\/(application|feedback|subscriptions|promotions|clubDetail|club|club-union|introduce|recruit|peace|game|runner|menu)([/?#]|$)/;
 const host = 'https://www.moadong.com';
+
+// moadong.com은 www로 리다이렉트된다. 최종 주소를 기준으로 삼아야 오리진 검사가 웹뷰 메시지를 막지 않는다.
+export const canonicalWebUrl = (url: string | undefined) =>
+  (url || host).replace(/\/$/, '').replace(/^https:\/\/moadong\.com$/, host);
 
 export function pendingStudentPath(url: string) {
   const prefix = [host + '/', 'moadongapp:///', 'moadongapp://'].find((candidate) =>

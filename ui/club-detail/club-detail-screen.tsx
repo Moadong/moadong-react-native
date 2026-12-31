@@ -6,7 +6,7 @@ import { useMixpanelContext } from "@/contexts/mixpanel-context";
 import { useSubscribedClubsContext } from "@/contexts/subscribed-clubs-context";
 import { useWebViewMessageHandler } from "@/hooks/use-webview-message-handler";
 import { Ionicons } from "@expo/vector-icons";
-import { buildStudentTokenInjection, appendSessionId, getWebViewApplicationName } from "@/utils/webview";
+import { buildStudentTokenInjection, appendSessionId, getWebViewApplicationName, WEBVIEW_URL } from "@/utils/webview";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -26,7 +26,7 @@ export default function ClubWebViewScreen() {
   const { sessionId } = useMixpanelContext();
   const insets = useSafeAreaInsets();
 
-  const webviewUrl = process.env.EXPO_PUBLIC_WEBVIEW_URL;
+  const webviewUrl = WEBVIEW_URL;
 
   /**
    * 웹은 is_subscribed를 initialIsSubscribed(첫 페인트용)로만 쓰고, 이후 상태는
