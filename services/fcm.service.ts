@@ -1,3 +1,6 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { readPushToken, recoverLocalChoices, shareInFlight } from './sync-device';
+import { fetchSubscribedClubIdsByAccessToken } from './subscription.service';
 /**
  * Firebase Cloud Messaging (FCM) 서비스
  * - Firebase 앱 초기화 보장
@@ -10,8 +13,10 @@ import {
   AuthorizationStatus,
   FirebaseMessagingTypes,
   getMessaging,
+  deleteToken,
   getToken,
   getAPNSToken,
+  hasPermission,
   onMessage,
   onTokenRefresh,
   requestPermission,
@@ -22,6 +27,8 @@ import { PermissionsAndroid, Platform } from 'react-native';
 
 import { firebaseConfig } from '@/constants/firebase-config';
 import { authApi } from './api';
+import { finishMigration, legacyToken, session } from './auth-token-storage';
+import { logout } from './auth-token.service';
 
 // Firebase App 타입
 type FirebaseApp = any;
@@ -42,6 +49,13 @@ let messagingModule: FirebaseMessagingTypes.Module | null = null;
 let initializationPromise: Promise<(() => void) | undefined> | null = null;
 let currentToken: string | null = null;
 let lastSyncedToken: string | null = null;
+let lastSyncedVersion = -1;
+// null은 409 이후 대체 토큰 발급 대기 상태다. 조회만 허용하고 구독 변경은 보류한다.
+type RegistrationResult = boolean | null;
+const pendingRegistrations = new Map<string, Promise<RegistrationResult>>();
+const registrationListeners = new Set<() => void>();
+let recoveredVersion = -1;
+let refreshedVersion = -1;
 
 /**
  * Firebase 앱 초기화 (최초 1회)
@@ -94,7 +108,7 @@ export const checkNotificationPermission = async (): Promise<{
     const messaging = await ensureMessagingModule();
 
     if (Platform.OS === 'ios') {
-      const status = await messaging.hasPermission();
+      const status = await hasPermission(messaging);
       const granted =
         status === AuthorizationStatus.AUTHORIZED ||
         status === AuthorizationStatus.PROVISIONAL;
@@ -154,33 +168,6 @@ export const requestUserPermission = async (): Promise<boolean> => {
 };
 
 /**
- * APNS 토큰 조회 (iOS 전용)
- */
-export const getApnsToken = async (): Promise<string | null> => {
-  try {
-    if (Platform.OS !== 'ios') {
-      console.log('ℹ️ APNS 토큰은 iOS에서만 사용 가능합니다.');
-      return null;
-    }
-
-    const messaging = await ensureMessagingModule();
-    const apnsToken = await getAPNSToken(messaging);
-
-    if (apnsToken) {
-      console.log('🍎 APNS Device Token:', apnsToken);
-      console.log('🍎 APNS Token (처음 20자):', apnsToken.substring(0, 20) + '...');
-      return apnsToken;
-    } else {
-      console.warn('⚠️ APNS 토큰을 가져올 수 없습니다.');
-      return null;
-    }
-  } catch (error) {
-    console.error('❌ APNS 토큰 조회 실패:', error);
-    return null;
-  }
-};
-
-/**
  * FCM 토큰 발급 및 메모리 캐싱(앱 실행 중)
  */
 export const getFcmToken = async (): Promise<string | null> => {
@@ -192,11 +179,12 @@ export const getFcmToken = async (): Promise<string | null> => {
 
     console.log('📱 새 FCM 토큰 발급 중...');
     const messaging = await ensureMessagingModule();
-    await messaging.registerDeviceForRemoteMessages();
-    const token = await getToken(messaging);
-
+    const token = await readPushToken(
+      () => getToken(messaging),
+      Platform.OS === 'ios' ? () => getAPNSToken(messaging) : undefined,
+    );
     if (!token) {
-      console.warn('❌ FCM 토큰을 발급받지 못했습니다.');
+      if (__DEV__) console.log('알림 등록 대기 중. 토큰이 준비되면 기기를 연결합니다.');
       return null;
     }
 
@@ -211,87 +199,105 @@ export const getFcmToken = async (): Promise<string | null> => {
 
 /**
  * 서버에 FCM 토큰 등록
+ * 새 토큰은 발급 결과와 onTokenRefresh로 동시에 들어온다. 같은 요청이 겹치면 서버가 쓰기 충돌(409)을
+ * 반환하고 앱이 토큰을 폐기하므로 진행 중인 등록을 공유한다.
  */
-export const sendFcmTokenToServer = async (token: string): Promise<boolean> => {
-  if (!token || token === lastSyncedToken) {
-    return true;
-  }
+export const sendFcmTokenToServer = (token: string): Promise<RegistrationResult> =>
+  shareInFlight(pendingRegistrations, `${session.generation()}:${token}`, () => registerDevice(token));
 
+const registerDevice = async (token: string): Promise<RegistrationResult> => {
+  const version = session.generation();
+  if (!token || !session.current()) return false;
+  if (version === lastSyncedVersion && token === lastSyncedToken) return true;
   try {
-    await authApi.put('/api/student/fcm-token', { fcmToken: token });
+    const previousAccessToken = await legacyToken();
+    if (version !== session.generation()) return false;
+    const result = await authApi.put<{data: { previousDeviceMatched?: boolean }}>('/api/student/fcm-token', {
+      fcmToken: token, previousAccessToken,
+    });
+    if (version !== session.generation()) return false;
+    // 기기 토큰이 이미 바뀌었다면 등록 성공만으로 이전 구독이 연결됐다고 판단하지 않는다.
+    if (previousAccessToken) {
+      let restored = result.data.previousDeviceMatched;
+      if (!restored) {
+        const saved = await AsyncStorage.getItem('@subscribed_clubs');
+        const current = await fetchSubscribedClubIdsByAccessToken();
+        if (session.generation() !== version) return false;
+        restored = await recoverLocalChoices(current, saved, async clubIds => {
+          await authApi.put('/api/v2/fcm/subscribe', { clubIds });
+        });
+      }
+      if (session.generation() !== version) return false;
+      if (restored) await finishMigration();
+    }
     lastSyncedToken = token;
+    lastSyncedVersion = version;
     return true;
   } catch (error) {
-    console.error('❌ FCM 토큰 서버 전송 실패:', error);
-    return false;
+    if ((error as { status?: number }).status !== 409 || version !== session.generation()) return false;
+    return reconnectDevice(token, version);
   }
 };
 
-/**
- * FCM 초기화 (최초 1회 실행)
- */
-export const initializeFcm = async (options?: { strict?: boolean; promptForPermission?: boolean }): Promise<(() => void) | undefined> => {
-  const strict = options?.strict ?? false;
-  const promptForPermission = options?.promptForPermission ?? false;
+// 로그아웃 중 네트워크가 끊겼거나 이 설치가 다른 계정에 연결되어 있으면 새 토큰으로 다시 연결한다.
+// 충돌이 계속될 때 토큰을 반복해서 폐기하지 않도록 로그인마다 한 번만 시도한다.
+async function reconnectDevice(token: string, version: number): Promise<RegistrationResult> {
+  // 요청하는 사이 토큰이 바뀌었다면 유효한 새 토큰을 지우지 않고 그 등록 결과를 따른다.
+  if (currentToken && currentToken !== token) return sendFcmTokenToServer(currentToken);
+  await discardToken();
+  if (recoveredVersion === version) return false;
+  recoveredVersion = version;
+  const next = await getFcmToken();
+  if (next === token || version !== session.generation()) return false;
+  return next ? sendFcmTokenToServer(next) : null;
+}
 
-  if (initializationPromise && !strict) {
-    return initializationPromise;
-  }
+async function discardToken() {
+  lastSyncedToken = currentToken = null;
+  await deleteToken(await ensureMessagingModule());
+}
 
-  const promise = (async () => {
-    const hasPermission = promptForPermission
-      ? await requestUserPermission()
-      : (await checkNotificationPermission()).granted;
+export async function resetDevice() {
+  const release = await initializationPromise;
+  release?.();
+  initializationPromise = null;
+  await discardToken();
+}
 
-    // 권한이 없어도 FCM 토큰 발급/전송은 계속 시도한다.
-    if (!hasPermission && __DEV__) {
-      console.log('ℹ️ 알림 권한이 없어도 FCM 토큰 발급을 시도합니다.');
-    }
+export function onDeviceRegistered(listener: () => void) {
+  registrationListeners.add(listener);
+  // 화면이 준비되기 전에 끝난 등록도 놓치지 않는다.
+  if (refreshedVersion === session.generation()) listener();
+  return () => {
+    registrationListeners.delete(listener);
+  };
+}
 
-    if (Platform.OS === 'ios') {
-      await getApnsToken();
-    }
+export async function logoutDevice() {
+  const previous = currentToken;
+  await Promise.allSettled([logout(previous), resetDevice()]);
+}
 
-    const initialToken = await getFcmToken();
-    if (!initialToken) {
-      if (strict) {
-        throw new Error('FCM 토큰 발급 실패');
-      }
-      return undefined;
-    }
-
-    const messaging = await ensureMessagingModule();
-    const unsubscribe = onTokenRefresh(messaging, async (newToken) => {
-      currentToken = newToken;
-
-      if (Platform.OS === 'ios') {
-        await getApnsToken();
-      }
-
-      // 회전된 토큰을 서버에 즉시 재등록하지 않으면 이후 /fcm/subscribe가 404로 실패한다.
-      await sendFcmTokenToServer(newToken);
-    });
-
-    return unsubscribe;
-  })();
-
-  if (strict) {
-    try {
-      const result = await promise;
-      initializationPromise = Promise.resolve(result);
-      return result;
-    } catch (error) {
+// 첫 토큰이 늦게 도착해도 수신하도록 발급 시도 전에 리스너를 연결한다.
+// iOS 원격 알림 등록은 Firebase의 기본 자동 등록 설정을 사용한다.
+export const initializeFcm = () => {
+  initializationPromise ??= ensureMessagingModule()
+    .then((messaging) =>
+      onTokenRefresh(messaging, async (newToken) => {
+        currentToken = newToken;
+        if (!session.current()) return;
+        const version = session.generation();
+        const registered = await sendFcmTokenToServer(newToken).catch(() => false);
+        if (!registered || version !== session.generation()) return;
+        refreshedVersion = version;
+        registrationListeners.forEach((listener) => listener());
+      }),
+    )
+    .catch((error) => {
       initializationPromise = null;
-      throw error;
-    }
-  }
-
-  initializationPromise = promise.catch((error) => {
-    initializationPromise = null;
-    console.error('❌ FCM 초기화 실패:', error);
-    return undefined;
-  });
-
+      console.error('❌ FCM 초기화 실패:', error);
+      return undefined;
+    });
   return initializationPromise;
 };
 

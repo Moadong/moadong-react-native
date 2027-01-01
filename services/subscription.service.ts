@@ -2,7 +2,17 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import { authApi } from './api';
 
-const SUBSCRIBED_CLUBS_KEY = '@subscribed_clubs';
+import { finishMigration, getJwtSubject, session } from './auth-token-storage';
+
+function storageKey(subject = getJwtSubject(session.current()?.accessToken ?? '')) {
+  if (!subject) throw new Error('로그인이 필요합니다.');
+  return '@subscribed_clubs:' + subject;
+}
+
+export async function clearWithdrawnSubscriptions(subject: string) {
+  await AsyncStorage.removeItem(storageKey(subject));
+  if ((await AsyncStorage.getItem('@migration_owner')) === subject) await finishMigration();
+}
 
 type SubscribedClubsResponse =
   | string[]
@@ -15,7 +25,7 @@ function normalizeClubIds(payload: SubscribedClubsResponse): string[] {
   }
 
   if (!payload || typeof payload !== 'object') {
-    return [];
+    throw new Error('구독 응답이 올바르지 않습니다.');
   }
 
   const directClubIds = 'clubIds' in payload && Array.isArray(payload.clubIds) ? payload.clubIds : null;
@@ -40,12 +50,12 @@ function normalizeClubIds(payload: SubscribedClubsResponse): string[] {
     }
   }
 
-  return [];
+  throw new Error('구독 목록이 누락되었습니다.');
 }
 
 export async function loadSubscribedClubIdsFromStorage(): Promise<string[]> {
   try {
-    const stored = await AsyncStorage.getItem(SUBSCRIBED_CLUBS_KEY);
+    const stored = await AsyncStorage.getItem(storageKey());
     if (!stored) {
       return [];
     }
@@ -63,7 +73,7 @@ export async function loadSubscribedClubIdsFromStorage(): Promise<string[]> {
 }
 
 export async function saveSubscribedClubIdsToStorage(clubIds: string[]): Promise<void> {
-  await AsyncStorage.setItem(SUBSCRIBED_CLUBS_KEY, JSON.stringify(clubIds));
+  await AsyncStorage.setItem(storageKey(), JSON.stringify(clubIds));
 }
 
 export async function fetchSubscribedClubIdsByAccessToken(): Promise<string[]> {

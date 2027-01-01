@@ -1,4 +1,5 @@
 import { DIAGNOSTIC_EVENT } from '@/constants/eventname';
+import { canonicalWebUrl } from '@/services/student-links';
 import { getMixpanel } from '@/utils/mixpanel';
 import Constants from 'expo-constants';
 import { Platform } from 'react-native';
@@ -14,16 +15,17 @@ import { Platform } from 'react-native';
 export const getWebViewApplicationName = (): string => {
   const appVersion = Constants.expoConfig?.version || '1.0.0';
   const platform = Platform.OS === 'ios' ? 'iOS' : 'Android';
-  return `MoadongApp/${appVersion} (${platform})`;
+  return `MoadongApp/${appVersion} (${platform}) MoadongSession/1 MoadongWithdrawal/1`;
 };
 
 export const appendSessionId = (url: string, sessionId: string): string => {
   if (!sessionId) return url;
-  const separator = url.includes('?') ? '&' : '?';
-  return `${url}${separator}session_id=${encodeURIComponent(sessionId)}`;
+  const [address, ...fragment] = url.split('#');
+  const separator = address.includes('?') ? '&' : '?';
+  return [`${address}${separator}session_id=${encodeURIComponent(sessionId)}`, ...fragment].join('#');
 };
 
-const WEBVIEW_URL = process.env.EXPO_PUBLIC_WEBVIEW_URL || 'https://moadong.com';
+export const WEBVIEW_URL = canonicalWebUrl(process.env.EXPO_PUBLIC_WEBVIEW_URL);
 
 /** 웹뷰가 로드할 URL이 모아동 오리진인지. 학생 토큰을 주입해도 되는지의 기준이다. */
 export const isWebViewOrigin = (url: string): boolean => {
@@ -60,6 +62,7 @@ export const buildStudentTokenInjection = (
          } catch (e) {
            return;
          }
+         window.__MOADONG_APP_SESSION__ = true;
          window.__MOADONG_STUDENT_TOKEN__ = ${JSON.stringify(token)};
        })(); true;`;
 };

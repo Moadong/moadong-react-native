@@ -1,3 +1,4 @@
+import { session } from '@/services/auth-token-storage';
 import { MoaImage } from "@/components/moa-image";
 import { MoaText } from "@/components/moa-text";
 import { PermissionDialog } from "@/components/permission-dialog";
@@ -5,7 +6,7 @@ import { useMixpanelContext } from "@/contexts/mixpanel-context";
 import { useSubscribedClubsContext } from "@/contexts/subscribed-clubs-context";
 import { useWebViewMessageHandler } from "@/hooks/use-webview-message-handler";
 import { Ionicons } from "@expo/vector-icons";
-import { appendSessionId, getWebViewApplicationName } from "@/utils/webview";
+import { buildStudentTokenInjection, appendSessionId, getWebViewApplicationName, WEBVIEW_URL } from "@/utils/webview";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -25,7 +26,7 @@ export default function ClubWebViewScreen() {
   const { sessionId } = useMixpanelContext();
   const insets = useSafeAreaInsets();
 
-  const webviewUrl = process.env.EXPO_PUBLIC_WEBVIEW_URL;
+  const webviewUrl = WEBVIEW_URL;
 
   /**
    * 웹은 is_subscribed를 initialIsSubscribed(첫 페인트용)로만 쓰고, 이후 상태는
@@ -107,21 +108,16 @@ export default function ClubWebViewScreen() {
   // WebView 메시지 핸들러
   const { handleMessage } = useWebViewMessageHandler({
     host: 'club_detail',
+    webViewRef,
     onNavigateBack: handleBack,
     onSubscribe: async (targetId: string) => {
-      // 이미 구독 중이면 무시
-      if (isSubscribed(targetId)) return;
-      
-      const result = await toggleSubscribe(targetId);
+      const result = await toggleSubscribe(targetId, true);
       if (result.needsPermission) {
         setShowPermissionDialog(true);
       }
     },
     onUnsubscribe: async (targetId: string) => {
-      // 구독 중이 아니면 무시
-      if (!isSubscribed(targetId)) return;
-
-      await toggleSubscribe(targetId);
+      await toggleSubscribe(targetId, false);
     },
     onSubscribeToggle: async (targetId: string) => {
       const wasSubscribed = subscribedClubIds.includes(targetId);
@@ -131,7 +127,7 @@ export default function ClubWebViewScreen() {
         type: 'SUBSCRIBE_RESULT',
         payload: {
           clubId: targetId,
-          subscribed: result.needsPermission ? wasSubscribed : !wasSubscribed,
+          subscribed: result.subscribed ?? wasSubscribed,
           needsPermission: result.needsPermission,
         },
       });
@@ -186,6 +182,7 @@ export default function ClubWebViewScreen() {
           onLoadEnd={handleLoadEnd}
           onError={handleError}
           onMessage={handleMessage}
+          injectedJavaScriptBeforeContentLoaded={buildStudentTokenInjection(uri, session.current()?.accessToken ?? null)}
           injectedJavaScript={injectJS}
           contentInsetAdjustmentBehavior="never"
           automaticallyAdjustContentInsets={false}
