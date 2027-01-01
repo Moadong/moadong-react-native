@@ -6,7 +6,7 @@ import { setImmediate } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import React from 'react';
 import ts from 'typescript';
-import { Alert, deleteToken, getAPNSToken, getToken, hasPermission, store } from './fixtures/withdrawal.ts';
+import storage, { Alert, deleteToken, getAPNSToken, getToken, hasPermission, store } from './fixtures/withdrawal.ts';
 
 const { renderToStaticMarkup } = createRequire(import.meta.url)('react-dom/server');
 const fixture = new URL('./fixtures/withdrawal.ts', import.meta.url).href;
@@ -30,7 +30,7 @@ const hooks = registerHooks({
 });
 process.env.EXPO_PUBLIC_BASE_URL = 'https://api.example';
 Object.assign(globalThis, { __DEV__: false });
-const { session } = await import('../services/auth-token-storage.ts');
+const { session, isFirstLoginAfterUpgrade } = await import('../services/auth-token-storage.ts');
 const { authApiClient, publicApiClient, StaleDeleteAcknowledgement } = await import('../services/api.ts');
 const { runAppBootstrap } = await import('../services/app-bootstrap.service.ts');
 const { resetDevice } = await import('../services/fcm.service.ts');
@@ -46,6 +46,24 @@ beforeEach(async () => {
   Alert.alert.mock.resetCalls();
   deleteToken.mock.resetCalls();
   await session.set(account('a'));
+});
+
+test('Only an unclaimed legacy install gets the upgrade hint, without claiming its subscriptions', async () => {
+  await session.set(null);
+  assert.equal(await isFirstLoginAfterUpgrade(), false);
+  store.set('@access_token', 'legacy');
+  assert.equal(await isFirstLoginAfterUpgrade(), true);
+  assert.equal(store.has('@migration_owner'), false);
+
+  await session.set(account('a'));
+  await session.set(null);
+  assert.equal(await isFirstLoginAfterUpgrade(), false);
+  assert.equal(store.get('@migration_owner'), 'a');
+});
+
+test('Unavailable storage falls back to the general login hint', async t => {
+  t.mock.method(storage, 'getItem', async () => { throw new Error('unavailable'); });
+  assert.equal(await isFirstLoginAfterUpgrade(), false);
 });
 
 test('Concurrent first-login events and WebView use one persisted installation ID', async () => {

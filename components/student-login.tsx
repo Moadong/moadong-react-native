@@ -8,6 +8,7 @@ import Wordmark from '@/assets/icons/moadong-wordmark.svg';
 import { MoaText } from '@/components/moa-text';
 import { LOGIN_EVENT } from '@/constants/eventname';
 import { BorderRadius, Spacing } from '@/constants/theme';
+import { isFirstLoginAfterUpgrade } from '@/services/auth-token-storage';
 import { login, type Provider } from '@/services/auth-token.service';
 import { trackLogin } from '@/utils/mixpanel';
 
@@ -21,8 +22,11 @@ export function StudentLogin({ onSuccess }: { onSuccess: (isNewUser: boolean) =>
   const { width } = useWindowDimensions();
   const [busy, setBusy] = useState<Provider | null>(null);
   const [error, setError] = useState(false);
+  const [showUpgradeHint, setShowUpgradeHint] = useState(false);
+
   useEffect(() => {
     trackLogin(LOGIN_EVENT.VIEW);
+    void isFirstLoginAfterUpgrade().then(setShowUpgradeHint);
   }, []);
 
   async function start(provider: Provider) {
@@ -58,7 +62,7 @@ export function StudentLogin({ onSuccess }: { onSuccess: (isNewUser: boolean) =>
             type="caption1Medium"
             style={[styles.hint, { fontSize: Math.min(12, Math.max(9, width * 0.032)) }]}
           >
-            회원가입하면 더 다양한 기능을 이용할 수 있어요!
+            {showUpgradeHint ? '이제 구독 목록이 계정에 저장돼요' : '관심 동아리를 구독하고 알림을 받아보세요'}
           </MoaText>
           <View style={styles.tail} />
         </View>
