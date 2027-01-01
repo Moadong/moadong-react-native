@@ -2,21 +2,15 @@
  * Axios 설정 및 기본 API 클라이언트
  */
 
-import { ApiErrorResponse } from '@/types/club.types';
-import axios, { AxiosError, AxiosInstance, AxiosRequestConfig, AxiosResponse } from 'axios';
+import type { ApiErrorResponse } from '@/types/club.types';
+import axios, { type AxiosError, type AxiosInstance, type AxiosRequestConfig, type AxiosResponse } from 'axios';
 import * as Application from 'expo-application';
 import Constants from 'expo-constants';
-import { getStoredAccessToken, resolveAuthSubject, saveAccessToken } from './auth-token-storage';
+import { session, getJwtSubject } from './auth-token-storage';
+
+export class StaleDeleteAcknowledgement extends Error {}
 
 const APP_VERSION_HEADER_KEY = 'APP_VERSION';
-
-function getLoggableHeaders(headers: any): Record<string, any> | undefined {
-  if (!headers) return undefined;
-  if (typeof headers.toJSON === 'function') return headers.toJSON();
-  if (typeof headers.entries === 'function') return Object.fromEntries(headers.entries());
-  if (typeof headers === 'object') return { ...headers };
-  return undefined;
-}
 
 function getAppVersion(): string | undefined {
   const version =
@@ -48,44 +42,23 @@ function createApiClient(): AxiosInstance {
   });
 }
 
-type AccessTokenIssueResponse =
-  | {
-      statuscode?: string;
-      message?: string;
-      data?: { accessToken?: string };
-    }
-  | { accessToken?: string; token?: string }
-  | { data?: { accessToken?: string; token?: string } };
-
-function extractAccessToken(response: AccessTokenIssueResponse): string | null {
-  const payload = response as any;
-  if (!payload || typeof payload !== 'object') {
-    return null;
+type SessionRequest = AxiosRequestConfig & { _retry?: boolean; generation?: number };
+export async function refreshAccessToken(previous: string): Promise<string> {
+  const version = session.generation();
+  try {
+    return await session.refresh(previous, async refreshToken => {
+      const { data } = await publicApi.post<{data: {accessToken: string; refreshToken: string}}>(
+        '/auth/student/oauth/app/refresh', { refreshToken });
+      if (!data?.refreshToken || !getJwtSubject(previous) || getJwtSubject(previous) !== getJwtSubject(data.accessToken)) {
+        throw new Error('로그인 정보를 확인할 수 없습니다.');
+      }
+      return data;
+    });
+  } catch (error) {
+    if ((error as {status?: number}).status === 401 && version === session.generation()) await session.set(null);
+    throw error;
   }
-
-  const directToken =
-    typeof payload.accessToken === 'string'
-      ? payload.accessToken
-      : typeof payload.token === 'string'
-        ? payload.token
-        : null;
-  if (directToken) {
-    return directToken;
-  }
-
-  if (payload.data && typeof payload.data === 'object') {
-    if (typeof payload.data.accessToken === 'string') {
-      return payload.data.accessToken;
-    }
-    if (typeof payload.data.token === 'string') {
-      return payload.data.token;
-    }
-  }
-
-  return null;
 }
-
-let refreshTokenPromise: Promise<string | null> | null = null;
 
 function attachInterceptors(client: AxiosInstance, options: { withAuth: boolean }) {
   client.interceptors.request.use(
@@ -103,36 +76,17 @@ function attachInterceptors(client: AxiosInstance, options: { withAuth: boolean 
       }
 
       if (options.withAuth) {
-        const accessToken = await getStoredAccessToken();
-        if (accessToken) {
-          const headers: any = config.headers ?? {};
-          if (typeof headers.set === 'function') {
-            headers.set('Authorization', `Bearer ${accessToken}`);
-          } else {
-            headers.Authorization = `Bearer ${accessToken}`;
-          }
-          config.headers = headers;
-        }
+        const request = config as SessionRequest;
+        request.generation ??= session.generation();
+        const current = session.current();
+        if (!current || request.generation !== session.generation()) throw new Error('로그인이 필요합니다.');
+        config.headers.set('Authorization', 'Bearer ' + current.accessToken);
       }
-
-      if (__DEV__) {
-        const headers = getLoggableHeaders(config.headers);
-        console.log('🚀 API Request:', {
-          method: config.method?.toUpperCase(),
-          url: config.url,
-          headers,
-          appVersion: headers?.[APP_VERSION_HEADER_KEY],
-          params: config.params,
-          data: config.data,
-          auth: options.withAuth,
-        });
-      }
-
       return config;
     },
     (error) => {
       if (__DEV__) {
-        console.error('❌ Request Error:', error);
+        console.error('❌ Request Error');
       }
       return Promise.reject(error);
     }
@@ -140,65 +94,31 @@ function attachInterceptors(client: AxiosInstance, options: { withAuth: boolean 
 
   client.interceptors.response.use(
     (response: AxiosResponse) => {
-      if (__DEV__) {
-        console.log('✅ API Response:', {
-          status: response.status,
-          url: response.config.url,
-          data: response.data,
-        });
+      if (options.withAuth && (response.config as SessionRequest).generation !== session.generation()) {
+        // 이전 세션의 응답 본문은 폐기하고 삭제 완료 여부만 구분한다.
+        if (
+          response.config.method === 'delete' &&
+          response.config.url === '/api/student/account' &&
+          response.data?.data === 'ok'
+        ) {
+          throw new StaleDeleteAcknowledgement('세션이 변경되었습니다.');
+        }
+        throw new Error('세션이 변경되었습니다.');
       }
-
       return response;
     },
     async (error: AxiosError<ApiErrorResponse>) => {
       const status = error.response?.status;
-      const requestConfig = (error.config ?? {}) as AxiosRequestConfig & { _retry?: boolean };
-
-      if (options.withAuth && status === 401 && !requestConfig._retry) {
-        requestConfig._retry = true;
-
-        if (!refreshTokenPromise) {
-          refreshTokenPromise = (async () => {
-            try {
-              const sub = await resolveAuthSubject();
-              const iat = Math.floor(Date.now() / 1000);
-              const response = await publicApiClient.post<AccessTokenIssueResponse>('/auth/student', { sub, iat });
-              const nextToken = extractAccessToken(response.data);
-              if (!nextToken) {
-                return null;
-              }
-              await saveAccessToken(nextToken);
-              return nextToken;
-            } catch (refreshError) {
-              if (__DEV__) {
-                console.warn('⚠️ AccessToken 재발급 실패:', refreshError);
-              }
-              return null;
-            } finally {
-              refreshTokenPromise = null;
-            }
-          })();
-        }
-
-        const refreshedToken = await refreshTokenPromise;
-        if (refreshedToken) {
-          const headers: any = requestConfig.headers ?? {};
-          if (typeof headers.set === 'function') {
-            headers.set('Authorization', `Bearer ${refreshedToken}`);
-          } else {
-            headers.Authorization = `Bearer ${refreshedToken}`;
-          }
-          requestConfig.headers = headers;
+      const requestConfig = error.config as SessionRequest | undefined;
+      if (options.withAuth && status === 401 && requestConfig?.generation === session.generation()) {
+        if (requestConfig._retry) {
+          await session.set(null);
+        } else {
+          requestConfig._retry = true;
+          const bearer = String(requestConfig.headers?.Authorization ?? '');
+          await refreshAccessToken(bearer.slice(7));
           return client.request(requestConfig);
         }
-      }
-
-      if (__DEV__) {
-        console.error('❌ API Error:', {
-          status,
-          message: error.response?.data?.message || error.message,
-          url: error.config?.url,
-        });
       }
 
       // 에러 메시지 포맷팅
@@ -235,7 +155,7 @@ function attachInterceptors(client: AxiosInstance, options: { withAuth: boolean 
       return Promise.reject({
         message: errorMessage,
         status: error.response?.status,
-        originalError: error,
+
       });
     }
   );

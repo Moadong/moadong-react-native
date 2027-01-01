@@ -17,3 +17,11 @@ export const DIAGNOSTIC_EVENT = {
   // 홈 웹뷰 로드 실패로 네이티브 대체 홈(ui/home/home-screen)이 뜬 시점
   HOME_WEBVIEW_FALLBACK_SHOWN: 'Home WebView Fallback Shown',
 }
+
+export const LOGIN_EVENT = {
+  OPEN: 'Student App Opened',
+  VIEW: 'Student Login Viewed',
+  SUCCESS: 'Student Login Succeeded',
+  CANCEL: 'Student Login Cancelled',
+  FAILURE: 'Student Login Failed',
+} as const;

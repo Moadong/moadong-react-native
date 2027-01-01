@@ -1,14 +1,20 @@
 import { DefaultTheme, ThemeProvider } from '@react-navigation/native';
-import { Stack, usePathname } from 'expo-router';
+import { type Href, Stack, usePathname, useRouter } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { getTrackingPermissionsAsync, requestTrackingPermissionsAsync } from 'expo-tracking-transparency';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { InteractionManager, Platform } from 'react-native';
+import { ActivityIndicator, InteractionManager, Linking, Platform } from 'react-native';
 import 'react-native-get-random-values';
 import 'react-native-reanimated';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
+import { pendingStudentPath } from '@/services/student-links';
+import { StudentLogin } from '@/components/student-login';
+import { LOGIN_EVENT } from '@/constants/eventname';
+import { LoginRequired } from '@/services/auth-token.service';
+import { session } from '@/services/auth-token-storage';
+import { trackLogin } from '@/utils/mixpanel';
 import { BootstrapErrorDialog } from '@/components/bootstrap-error-dialog';
 import { CustomSplashScreen } from '@/components/custom-splash-screen';
 import { ForceUpdateDialog } from '@/components/force-update-dialog';
@@ -35,7 +41,7 @@ export const unstable_settings = {
   anchor: 'index',
 };
 
-type BootstrapStatus = 'idle' | 'running' | 'success' | 'failed';
+type BootstrapStatus = 'idle' | 'running' | 'success' | 'login' | 'failed';
 
 const EMPTY_SUBSCRIBED_CLUB_IDS: string[] = [];
 
@@ -49,6 +55,10 @@ export default function RootLayout() {
 
 function RootLayoutContent() {
   const pathname = usePathname();
+  const router = useRouter();
+  const needsProfile = useRef(false);
+  const pendingRoute = useRef<string | null>(null);
+  const bootstrapRun = useRef(0);
   const [showSplash, setShowSplash] = useState(true);
   const [forceUpdateRequired, setForceUpdateRequired] = useState(false);
   const [forceUpdateChecked, setForceUpdateChecked] = useState(false);
@@ -60,6 +70,14 @@ function RootLayoutContent() {
   const { isSettled: homeWebViewPreloadSettled } =
     useHomeWebViewPreloadContext();
 
+  const showLogin = useCallback(() => {
+    needsProfile.current = false;
+    setBootstrapResult(null);
+    bootstrapStatusRef.current = 'login';
+    setBootstrapStatus('login');
+    setShowSplash(false);
+    void SplashScreen.hideAsync().catch(() => {});
+  }, []);
   const initialPathnameRef = useRef(pathname);
   const bootstrapSucceeded = bootstrapStatus === 'success';
   const shouldBlockSplash =
@@ -74,6 +92,33 @@ function RootLayoutContent() {
     bootstrapStatusRef.current = bootstrapStatus;
   }, [bootstrapStatus]);
 
+  useEffect(() => session.onLogout(() => {
+    if (bootstrapStatusRef.current === 'success') pendingRoute.current = '/';
+    showLogin();
+  }), [showLogin]);
+
+  // 로그인 중에는 Stack이 없어 도착한 공유 주소를 앱이 직접 한 번 보관한다.
+  useEffect(() => {
+    if (bootstrapSucceeded) return;
+    const listener = Linking.addEventListener('url', ({ url }) => {
+      const destination = pendingStudentPath(url);
+      if (destination) pendingRoute.current = destination;
+    });
+    return () => listener.remove();
+  }, [bootstrapSucceeded]);
+  useEffect(() => { trackLogin(LOGIN_EVENT.OPEN); }, []);
+  useEffect(() => {
+    if (!bootstrapSucceeded) return;
+    if (pendingRoute.current) {
+      router.replace(pendingRoute.current as Href);
+      pendingRoute.current = null;
+    }
+    if (needsProfile.current) {
+      needsProfile.current = false;
+      router.push({ pathname: '/webview/[slug]', params: { slug: 'profile', path: '/onboarding/profile', hideHeader: 'true' } });
+    }
+  }, [bootstrapSucceeded, router]);
+
   const runBootstrapSequence = useCallback(async () => {
     if (bootstrapStatusRef.current === 'running') {
       return;
@@ -83,7 +128,16 @@ function RootLayoutContent() {
     setBootstrapStatus('running');
     setBootstrapErrorMessage(undefined);
 
-    const result = await runAppBootstrap();
+    const run = ++bootstrapRun.current;
+    let result: BootstrapResult;
+    try {
+      result = await runAppBootstrap();
+      if (!session.current()) throw new LoginRequired();
+    } catch (error) {
+      // 로그아웃 뒤 늦게 실패한 이전 실행이 새 로그인 상태를 덮지 않게 한다.
+      if (run !== bootstrapRun.current) return;
+      throw error;
+    }
     setBootstrapResult(result);
     bootstrapStatusRef.current = 'success';
     setBootstrapStatus('success');
@@ -94,11 +148,14 @@ function RootLayoutContent() {
   }, []);
 
   const handleBootstrapFailure = useCallback((error: unknown) => {
-    console.warn('❌ 앱 초기화 중 오류:', error);
+    if (error instanceof LoginRequired || bootstrapStatusRef.current === 'login') {
+      showLogin();
+      return;
+    }
     bootstrapStatusRef.current = 'failed';
     setBootstrapStatus('failed');
     setBootstrapErrorMessage(getUserFriendlyBootstrapMessage(error));
-  }, []);
+  }, [showLogin]);
 
   const refreshForceUpdateInBackground = useCallback(() => {
     refreshForceUpdateRequired()
@@ -136,7 +193,7 @@ function RootLayoutContent() {
           return;
         }
 
-        // 2) Access Token -> FCM/구독 목록/Mixpanel 병렬 부트스트랩
+        // 로그인된 세션에서 기기를 등록한 뒤 구독 목록을 읽는다.
         await runBootstrapSequence();
         console.log('✅ 앱 초기화 완료');
       } catch (e) {
@@ -249,8 +306,9 @@ function RootLayoutContent() {
         initialSessionId={bootstrapResult?.sessionId}
         initialReady={bootstrapSucceeded}
       >
-        <SubscribedClubsProvider initialClubIds={initialSubscribedClubIds}>
+        <SubscribedClubsProvider key={bootstrapResult?.subject} initialClubIds={initialSubscribedClubIds}>
           <ThemeProvider value={DefaultTheme}>
+            {bootstrapSucceeded && !forceUpdateRequired && (
             <Stack>
               <Stack.Screen name="index" options={{ headerShown: false }} />
               <Stack.Screen name="club/[id]" options={{ headerShown: false }} />
@@ -258,6 +316,14 @@ function RootLayoutContent() {
               <Stack.Screen name="webview/[slug]" options={{ headerShown: false }} />
               <Stack.Screen name="modal" options={{ presentation: 'modal', title: 'Modal' }} />
             </Stack>
+            )}
+            {bootstrapStatus === 'login' && !forceUpdateRequired && (
+              <StudentLogin onSuccess={(isNewUser) => {
+                needsProfile.current = isNewUser;
+                runBootstrapSequence().catch(handleBootstrapFailure);
+              }} />
+            )}
+            {!showSplash && bootstrapStatus === 'running' && <ActivityIndicator style={{ flex: 1 }} color="#FF5414" />}
             <StatusBar style="dark" />
             
             {/* 강제 업데이트 다이얼로그 (닫기 불가) */}
@@ -265,7 +331,7 @@ function RootLayoutContent() {
 
             {/* 부트스트랩 오류 다이얼로그 (재시도 가능) */}
             <BootstrapErrorDialog
-              visible={showSplash && !forceUpdateRequired && bootstrapStatus === 'failed'}
+              visible={!forceUpdateRequired && bootstrapStatus === 'failed'}
               message={bootstrapErrorMessage}
               isRetrying={bootstrapStatus === 'running'}
               onRetry={handleRetryBootstrap}
