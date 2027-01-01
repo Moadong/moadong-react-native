@@ -28,7 +28,7 @@ const editSubscriptions = createQueue();
 interface SubscribedClubsContextType {
   subscribedClubIds: string[];
   isSubscribed: (clubId: string) => boolean;
-  toggleSubscribe: (clubId: string) => Promise<{ needsPermission: boolean; subscribed?: boolean }>;
+  toggleSubscribe: (clubId: string, desired?: boolean) => Promise<{ needsPermission: boolean; subscribed?: boolean }>;
   syncWithServer: () => Promise<void>;
   loading: boolean;
 }
@@ -126,49 +126,56 @@ export function SubscribedClubsProvider({
   /**
    * 구독 토글
    */
-  const toggleSubscribe = useCallback(async (clubId: string): Promise<{ needsPermission: boolean; subscribed?: boolean }> => {
+  const toggleSubscribe = useCallback((clubId: string, desired?: boolean) => {
     const generation = session.generation();
-    const isCurrentlySubscribed = subscribedClubIds.includes(clubId);
-    
-    // 구독 추가 시도인 경우에만 권한 체크
-    if (!isCurrentlySubscribed) {
-      // 1. 현재 권한 상태 확인
-      const permission = await checkNotificationPermission();
-      
-      if (!permission.granted) {
-        // 2. 권한이 없고 다시 물어볼 수 있는 경우 시스템 다이얼로그 표시
-        if (permission.canAskAgain) {
-          const granted = await requestUserPermission();
-          if (!granted) {
-            // 시스템 다이얼로그에서도 거부됨 - 권한 필요 알림
-            return { needsPermission: true };
-          }
-          // 권한 허용됨 - 계속 진행
-        } else {
-          // 3. 다시 물어볼 수 없는 경우 (이미 거부됨) - 권한 필요 알림
-          return { needsPermission: true };
-        }
-      }
-    }
+    const assertCurrentSession = () => {
+      if (generation !== session.generation()) throw new Error('계정 변경');
+    };
 
-    try {
-      const fcmToken = await getFcmToken();
-      if (generation !== session.generation() || !fcmToken || !(await sendFcmTokenToServer(fcmToken))) {
-        throw new Error('기기 등록 실패');
-      }
-      await editSubscriptions(async () => {
-        const latest = await fetchSubscribedClubIdsByAccessToken();
-        if (generation !== session.generation()) throw new Error('계정 변경');
-        const clubIds = applySelection(latest, clubId, !isCurrentlySubscribed);
-        await authApi.put('/api/v2/fcm/subscribe', { fcmToken, clubIds });
-        if (generation !== session.generation()) throw new Error('계정 변경');
+    const loadLatest = async () => {
+      assertCurrentSession();
+      const token = await getFcmToken();
+      assertCurrentSession();
+      if (token && !(await sendFcmTokenToServer(token))) throw new Error('기기 등록 실패');
+      // 기기 등록으로 복원된 구독과 직전 작업까지 반영한 목록을 읽는다.
+      assertCurrentSession();
+      const ids = await fetchSubscribedClubIdsByAccessToken();
+      assertCurrentSession();
+      return { ids, registered: !!token };
+    };
+
+    return editSubscriptions(async () => {
+      let subscribed = subscribedClubIds.includes(clubId);
+      try {
+        let latest = await loadLatest();
+        subscribed = latest.ids.includes(clubId);
+        const enable = desired ?? !subscribed;
+        if (enable === subscribed) return { needsPermission: false, subscribed };
+
+        if (enable) {
+          const permission = await checkNotificationPermission();
+          assertCurrentSession();
+          if (!permission.granted) {
+            if (!permission.canAskAgain || !(await requestUserPermission())) {
+              return { needsPermission: true, subscribed };
+            }
+            // iOS에서 첫 권한 허용 뒤에야 토큰이 준비될 수 있다.
+            if (!latest.registered) latest = await loadLatest();
+          }
+        }
+
+        assertCurrentSession();
+        if (!latest.registered) throw new Error('기기 등록 실패');
+        const clubIds = applySelection(latest.ids, clubId, enable);
+        await authApi.put('/api/v2/fcm/subscribe', { clubIds });
+        assertCurrentSession();
         setSubscribedClubIds(clubIds);
         await saveSubscribedClubs(clubIds);
-      });
-      return { needsPermission: false, subscribed: !isCurrentlySubscribed };
-    } catch {
-      return { needsPermission: false, subscribed: isCurrentlySubscribed };
-    }
+        return { needsPermission: false, subscribed: enable };
+      } catch {
+        return { needsPermission: false, subscribed };
+      }
+    });
   }, [subscribedClubIds, saveSubscribedClubs]);
 
   /**

@@ -50,7 +50,9 @@ let initializationPromise: Promise<(() => void) | undefined> | null = null;
 let currentToken: string | null = null;
 let lastSyncedToken: string | null = null;
 let lastSyncedVersion = -1;
-const pendingRegistrations = new Map<string, Promise<boolean>>();
+// null은 409 이후 대체 토큰 발급 대기 상태다. 조회만 허용하고 구독 변경은 보류한다.
+type RegistrationResult = boolean | null;
+const pendingRegistrations = new Map<string, Promise<RegistrationResult>>();
 const registrationListeners = new Set<() => void>();
 let recoveredVersion = -1;
 let refreshedVersion = -1;
@@ -200,10 +202,10 @@ export const getFcmToken = async (): Promise<string | null> => {
  * 새 토큰은 발급 결과와 onTokenRefresh로 동시에 들어온다. 같은 요청이 겹치면 서버가 쓰기 충돌(409)을
  * 반환하고 앱이 토큰을 폐기하므로 진행 중인 등록을 공유한다.
  */
-export const sendFcmTokenToServer = (token: string): Promise<boolean> =>
+export const sendFcmTokenToServer = (token: string): Promise<RegistrationResult> =>
   shareInFlight(pendingRegistrations, `${session.generation()}:${token}`, () => registerDevice(token));
 
-const registerDevice = async (token: string): Promise<boolean> => {
+const registerDevice = async (token: string): Promise<RegistrationResult> => {
   const version = session.generation();
   if (!token || !session.current()) return false;
   if (version === lastSyncedVersion && token === lastSyncedToken) return true;
@@ -222,7 +224,7 @@ const registerDevice = async (token: string): Promise<boolean> => {
         const current = await fetchSubscribedClubIdsByAccessToken();
         if (session.generation() !== version) return false;
         restored = await recoverLocalChoices(current, saved, async clubIds => {
-          await authApi.put('/api/v2/fcm/subscribe', { fcmToken: token, clubIds });
+          await authApi.put('/api/v2/fcm/subscribe', { clubIds });
         });
       }
       if (session.generation() !== version) return false;
@@ -239,7 +241,7 @@ const registerDevice = async (token: string): Promise<boolean> => {
 
 // 로그아웃 중 네트워크가 끊겼거나 이 설치가 다른 계정에 연결되어 있으면 새 토큰으로 다시 연결한다.
 // 충돌이 계속될 때 토큰을 반복해서 폐기하지 않도록 로그인마다 한 번만 시도한다.
-async function reconnectDevice(token: string, version: number): Promise<boolean> {
+async function reconnectDevice(token: string, version: number): Promise<RegistrationResult> {
   // 요청하는 사이 토큰이 바뀌었다면 유효한 새 토큰을 지우지 않고 그 등록 결과를 따른다.
   if (currentToken && currentToken !== token) return sendFcmTokenToServer(currentToken);
   await discardToken();
@@ -247,7 +249,7 @@ async function reconnectDevice(token: string, version: number): Promise<boolean>
   recoveredVersion = version;
   const next = await getFcmToken();
   if (next === token || version !== session.generation()) return false;
-  return !next || sendFcmTokenToServer(next);
+  return next ? sendFcmTokenToServer(next) : null;
 }
 
 async function discardToken() {

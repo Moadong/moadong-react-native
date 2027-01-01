@@ -111,19 +111,13 @@ export default function ClubWebViewScreen() {
     webViewRef,
     onNavigateBack: handleBack,
     onSubscribe: async (targetId: string) => {
-      // 이미 구독 중이면 무시
-      if (isSubscribed(targetId)) return;
-      
-      const result = await toggleSubscribe(targetId);
+      const result = await toggleSubscribe(targetId, true);
       if (result.needsPermission) {
         setShowPermissionDialog(true);
       }
     },
     onUnsubscribe: async (targetId: string) => {
-      // 구독 중이 아니면 무시
-      if (!isSubscribed(targetId)) return;
-
-      await toggleSubscribe(targetId);
+      await toggleSubscribe(targetId, false);
     },
     onSubscribeToggle: async (targetId: string) => {
       const wasSubscribed = subscribedClubIds.includes(targetId);

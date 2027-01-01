@@ -19,7 +19,7 @@ async function registerFcmToken(): Promise<boolean> {
   await initializeFcm();
   const fcmToken = await getFcmToken();
   // 알림 권한이 없거나 APNs를 사용할 수 없어도 계정의 기존 목록은 조회한다.
-  return !fcmToken || sendFcmTokenToServer(fcmToken);
+  return !fcmToken || (await sendFcmTokenToServer(fcmToken)) !== false;
 }
 
 export async function runAppBootstrap(): Promise<BootstrapResult> {
