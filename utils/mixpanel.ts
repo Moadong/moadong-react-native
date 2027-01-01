@@ -14,7 +14,16 @@ const generateSessionId = (): string => {
   return `moadong_${timestamp}_${randomStr}`;
 };
 
-export const getOrCreateMixpanelSessionId = async (): Promise<string> => {
+let sessionIdPromise: Promise<string> | undefined;
+
+export const getOrCreateMixpanelSessionId = () => {
+  sessionIdPromise ??= loadOrCreateSessionId().finally(() => {
+    sessionIdPromise = undefined;
+  });
+  return sessionIdPromise;
+};
+
+const loadOrCreateSessionId = async (): Promise<string> => {
   try {
     const storedSessionId = await AsyncStorage.getItem(SESSION_ID_KEY);
     if (storedSessionId) {
