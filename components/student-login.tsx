@@ -5,11 +5,12 @@ import AppleIcon from '@/assets/icons/login-apple.svg';
 import GoogleIcon from '@/assets/icons/login-google.svg';
 import KakaoIcon from '@/assets/icons/login-kakao.svg';
 import Wordmark from '@/assets/icons/moadong-wordmark.svg';
+import { LoginUpgradeDialog } from '@/components/login-upgrade-dialog';
 import { MoaText } from '@/components/moa-text';
 import { LOGIN_EVENT } from '@/constants/eventname';
 import { BorderRadius, Spacing } from '@/constants/theme';
-import { isFirstLoginAfterUpgrade } from '@/services/auth-token-storage';
 import { login, type Provider } from '@/services/auth-token.service';
+import { acknowledgeLoginNotice, getLoginNotice, type LoginNotice } from '@/services/login-notice';
 import { trackLogin } from '@/utils/mixpanel';
 
 const options = [
@@ -22,12 +23,17 @@ export function StudentLogin({ onSuccess }: { onSuccess: (isNewUser: boolean) =>
   const { width } = useWindowDimensions();
   const [busy, setBusy] = useState<Provider | null>(null);
   const [error, setError] = useState(false);
-  const [showUpgradeHint, setShowUpgradeHint] = useState(false);
+  const [notice, setNotice] = useState<LoginNotice | null>(null);
 
   useEffect(() => {
     trackLogin(LOGIN_EVENT.VIEW);
-    void isFirstLoginAfterUpgrade().then(setShowUpgradeHint);
+    void getLoginNotice().then(setNotice);
   }, []);
+
+  function dismissNotice() {
+    setNotice('none');
+    void acknowledgeLoginNotice();
+  }
 
   async function start(provider: Provider) {
     if (busy) return;
@@ -45,6 +51,8 @@ export function StudentLogin({ onSuccess }: { onSuccess: (isNewUser: boolean) =>
     }
   }
 
+  const disabled = busy !== null || notice === null || notice === 'upgrade';
+
   return (
     <SafeAreaView style={styles.page}>
       <ScrollView contentContainerStyle={styles.content} bounces={false}>
@@ -57,22 +65,24 @@ export function StudentLogin({ onSuccess }: { onSuccess: (isNewUser: boolean) =>
             로그인하지 못했어요. 다시 시도해 주세요.
           </MoaText>
         )}
-        <View style={styles.bubble}>
-          <MoaText
-            type="caption1Medium"
-            style={[styles.hint, { fontSize: Math.min(12, Math.max(9, width * 0.032)) }]}
-          >
-            {showUpgradeHint ? '이제 구독 목록이 계정에 저장돼요' : '관심 동아리를 구독하고 알림을 받아보세요'}
-          </MoaText>
-          <View style={styles.tail} />
-        </View>
+        {notice === 'hint' && (
+          <View style={styles.bubble}>
+            <MoaText
+              type="caption1Medium"
+              style={[styles.hint, { fontSize: Math.min(12, Math.max(9, width * 0.032)) }]}
+            >
+              관심 동아리를 구독하고 알림을 받아보세요
+            </MoaText>
+            <View style={styles.tail} />
+          </View>
+        )}
         <View style={styles.buttons}>
           {options.map(({ id, label, Icon, backgroundColor, color }) => (
             <Pressable
               key={id}
               accessibilityRole="button"
-              accessibilityState={{ busy: busy === id, disabled: busy !== null }}
-              disabled={busy !== null}
+              accessibilityState={{ busy: busy === id, disabled }}
+              disabled={disabled}
               onPress={() => start(id)}
               style={({ pressed }) => [
                 styles.button,
@@ -90,6 +100,7 @@ export function StudentLogin({ onSuccess }: { onSuccess: (isNewUser: boolean) =>
           ))}
         </View>
       </ScrollView>
+      {notice === 'upgrade' && <LoginUpgradeDialog onDismiss={dismissNotice} />}
     </SafeAreaView>
   );
 }

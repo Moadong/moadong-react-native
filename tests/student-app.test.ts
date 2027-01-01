@@ -30,7 +30,8 @@ const hooks = registerHooks({
 });
 process.env.EXPO_PUBLIC_BASE_URL = 'https://api.example';
 Object.assign(globalThis, { __DEV__: false });
-const { session, isFirstLoginAfterUpgrade } = await import('../services/auth-token-storage.ts');
+const { session } = await import('../services/auth-token-storage.ts');
+const { getLoginNotice, acknowledgeLoginNotice } = await import('../services/login-notice.ts');
 const { authApiClient, publicApiClient, StaleDeleteAcknowledgement } = await import('../services/api.ts');
 const { runAppBootstrap } = await import('../services/app-bootstrap.service.ts');
 const { resetDevice } = await import('../services/fcm.service.ts');
@@ -48,22 +49,41 @@ beforeEach(async () => {
   await session.set(account('a'));
 });
 
-test('Only an unclaimed legacy install gets the upgrade hint, without claiming its subscriptions', async () => {
+test('A fresh install gets the subscription hint without an upgrade notice', async () => {
   await session.set(null);
-  assert.equal(await isFirstLoginAfterUpgrade(), false);
+  assert.equal(await getLoginNotice(), 'hint');
+});
+
+test('Acknowledging the upgrade notice persists before login without claiming subscriptions', async () => {
+  await session.set(null);
   store.set('@access_token', 'legacy');
-  assert.equal(await isFirstLoginAfterUpgrade(), true);
+  store.set('@subscribed_clubs', '["club"]');
+  assert.equal(await getLoginNotice(), 'upgrade');
+  assert.equal(await getLoginNotice(), 'upgrade');
+  await acknowledgeLoginNotice();
+  assert.equal(await getLoginNotice(), 'none');
   assert.equal(store.has('@migration_owner'), false);
+  assert.equal(store.get('@access_token'), 'legacy');
+  assert.equal(store.get('@subscribed_clubs'), '["club"]');
 
   await session.set(account('a'));
   await session.set(null);
-  assert.equal(await isFirstLoginAfterUpgrade(), false);
   assert.equal(store.get('@migration_owner'), 'a');
+  assert.equal(await getLoginNotice(), 'none');
 });
 
-test('Unavailable storage falls back to the general login hint', async t => {
+test('Logout while device registration is pending never shows the upgrade notice again', async () => {
+  store.set('@access_token', 'legacy');
+  await session.set(account('a'));
+  await session.set(null);
+  assert.equal(await getLoginNotice(), 'none');
+});
+
+test('Notice storage failures do not block login or dismissal', async t => {
   t.mock.method(storage, 'getItem', async () => { throw new Error('unavailable'); });
-  assert.equal(await isFirstLoginAfterUpgrade(), false);
+  t.mock.method(storage, 'setItem', async () => { throw new Error('unavailable'); });
+  assert.equal(await getLoginNotice(), 'none');
+  await assert.doesNotReject(acknowledgeLoginNotice());
 });
 
 test('Concurrent first-login events and WebView use one persisted installation ID', async () => {

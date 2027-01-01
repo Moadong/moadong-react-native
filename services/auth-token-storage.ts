@@ -22,16 +22,6 @@ export async function restoreSession() {
   if (saved?.refreshToken && getJwtSubject(saved.accessToken)) await session.set(saved);
 }
 
-// 로그인 전 안내용이다. 첫 계정이 정해지면 기기 등록이 늦어져도 다시 안내하지 않는다.
-export async function isFirstLoginAfterUpgrade(): Promise<boolean> {
-  try {
-    const token = await AsyncStorage.getItem('@access_token');
-    return Boolean(token) && !(await AsyncStorage.getItem('@migration_owner'));
-  } catch {
-    return false;
-  }
-}
-
 // 구버전 앱의 익명 자격 증명은 첫 기기 등록이 확인될 때까지 보관한다.
 export async function legacyToken() {
   return claimLegacyToken(AsyncStorage, getJwtSubject(session.current()?.accessToken ?? ''));
