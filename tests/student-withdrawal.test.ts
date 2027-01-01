@@ -131,6 +131,8 @@ test('Switching accounts while starting OAuth cancels the old request before ope
 });
 
 test('A late successful deletion cannot clear the device of a new session', async () => {
+  store.set('@subscribed_clubs:student-a', '["a"]');
+  store.set('@subscribed_clubs:student-b', '["b"]');
   authApi.delete.mock.mockImplementationOnce(async () => {
     await session.set(nextAccount);
     return { data: 'ok' };
@@ -139,6 +141,8 @@ test('A late successful deletion cannot clear the device of a new session', asyn
   await choose('destructive');
   assert.equal(session.current(), nextAccount);
   assert.equal(deleteToken.mock.callCount(), 0);
+  assert.equal(store.has('@subscribed_clubs:student-a'), false);
+  assert.equal(store.get('@subscribed_clubs:student-b'), '["b"]');
 });
 
 test('A successful deletion keeps legacy subscriptions owned by another account', async () => {

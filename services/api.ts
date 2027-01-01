@@ -2,11 +2,13 @@
  * Axios 설정 및 기본 API 클라이언트
  */
 
-import { ApiErrorResponse } from '@/types/club.types';
-import axios, { AxiosError, AxiosInstance, AxiosRequestConfig, AxiosResponse } from 'axios';
+import type { ApiErrorResponse } from '@/types/club.types';
+import axios, { type AxiosError, type AxiosInstance, type AxiosRequestConfig, type AxiosResponse } from 'axios';
 import * as Application from 'expo-application';
 import Constants from 'expo-constants';
 import { session, getJwtSubject } from './auth-token-storage';
+
+export class StaleDeleteAcknowledgement extends Error {}
 
 const APP_VERSION_HEADER_KEY = 'APP_VERSION';
 
@@ -93,6 +95,14 @@ function attachInterceptors(client: AxiosInstance, options: { withAuth: boolean 
   client.interceptors.response.use(
     (response: AxiosResponse) => {
       if (options.withAuth && (response.config as SessionRequest).generation !== session.generation()) {
+        // 이전 세션의 응답 본문은 폐기하고 삭제 완료 여부만 구분한다.
+        if (
+          response.config.method === 'delete' &&
+          response.config.url === '/api/student/account' &&
+          response.data?.data === 'ok'
+        ) {
+          throw new StaleDeleteAcknowledgement('세션이 변경되었습니다.');
+        }
         throw new Error('세션이 변경되었습니다.');
       }
       return response;

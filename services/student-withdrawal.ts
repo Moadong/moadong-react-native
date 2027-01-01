@@ -1,5 +1,5 @@
 import { Alert } from 'react-native';
-import { authApi } from './api';
+import { authApi, StaleDeleteAcknowledgement } from './api';
 import { getJwtSubject, session } from './auth-token-storage';
 import { withAppTicket, type Provider } from './auth-token.service';
 import { resetDevice } from './fcm.service';
@@ -37,16 +37,23 @@ export async function withdrawStudent() {
     if (!(await confirmWithdrawal(data.nickname, data.provider)) || generation !== session.generation()) return;
 
     const deleted = await withAppTicket(data.provider, async (proof) => {
-      const response = await authApi.delete<{ data: string }>(accountPath, { data: proof });
-      if (response.data !== 'ok') throw new Error('탈퇴 응답 오류');
+      try {
+        const response = await authApi.delete<{ data: string }>(accountPath, { data: proof });
+        if (response.data !== 'ok') throw new Error('탈퇴 응답 오류');
+      } catch (error) {
+        if (!(error instanceof StaleDeleteAcknowledgement)) throw error;
+      }
       return true;
     });
-    if (!deleted || generation !== session.generation()) return;
+    if (!deleted) return;
 
-    // 서버가 세션과 기기 연결을 이미 삭제했으므로 로그아웃 요청은 보내지 않는다.
-    const cleanup = Promise.allSettled([session.set(null), resetDevice(), clearWithdrawnSubscriptions(subject)]);
-    Alert.alert('회원 탈퇴가 완료됐어요.');
-    if ((await cleanup).some((result) => result.status === 'rejected')) {
+    const cleanup = [clearWithdrawnSubscriptions(subject)];
+    if (generation === session.generation()) {
+      // 서버가 세션과 기기 연결을 이미 삭제했으므로 로그아웃 요청은 보내지 않는다.
+      cleanup.push(session.set(null), resetDevice());
+      Alert.alert('회원 탈퇴가 완료됐어요.');
+    }
+    if ((await Promise.allSettled(cleanup)).some((result) => result.status === 'rejected')) {
       console.warn('회원 탈퇴 후 기기 정보 일부를 정리하지 못했습니다.');
     }
   } catch (error) {

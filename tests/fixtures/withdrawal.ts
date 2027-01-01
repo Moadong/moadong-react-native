@@ -15,6 +15,7 @@ export default {
 export const setItemAsync = async (key: string, value: string) => store.set(key, value);
 export const deleteItemAsync = async (key: string) => store.delete(key);
 
+export class StaleDeleteAcknowledgement extends Error {}
 export const authApi = {
   get: mock.fn(async (_url: string) => ({ data: { provider: 'apple', nickname: '학생A' } })),
   delete: mock.fn(async (_url: string, _options: unknown) => ({ data: 'ok' })),
@@ -35,7 +36,13 @@ export const getApps = () => [{}];
 export const getMessaging = () => ({});
 export const deleteToken = mock.fn(async () => {});
 export const setNotificationHandler = () => {};
-export const PermissionsAndroid = {}, firebaseConfig = {}, AuthorizationStatus = {}, FirebaseMessagingTypes = {};
-export const initializeApp = mock.fn(), getToken = mock.fn(), getAPNSToken = mock.fn(), hasPermission = mock.fn();
-export const onMessage = mock.fn(), onTokenRefresh = mock.fn(), requestPermission = mock.fn();
+export const PermissionsAndroid = {}, firebaseConfig = {}, AuthorizationStatus = { AUTHORIZED: 1, NOT_DETERMINED: -1 }, FirebaseMessagingTypes = {};
+export const initializeApp = mock.fn();
+export const getToken = mock.fn(async () => 'old');
+export const getAPNSToken = mock.fn(async (): Promise<string | null> => 'apns');
+export const hasPermission = mock.fn(async () => AuthorizationStatus.AUTHORIZED);
+export const onMessage = mock.fn(), onTokenRefresh = mock.fn(), requestPermission = mock.fn(async () => AuthorizationStatus.AUTHORIZED);
 export const setBackgroundMessageHandler = mock.fn(), refreshAccessToken = mock.fn(), getMixpanel = mock.fn();
+
+export const getLocales = () => [];
+export const Mixpanel = class {};
