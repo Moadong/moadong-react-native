@@ -255,7 +255,7 @@ async function discardToken() {
   await deleteToken(await ensureMessagingModule());
 }
 
-async function resetDevice() {
+export async function resetDevice() {
   const release = await initializationPromise;
   release?.();
   initializationPromise = null;

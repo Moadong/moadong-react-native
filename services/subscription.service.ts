@@ -2,12 +2,16 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import { authApi } from './api';
 
-import { getJwtSubject, session } from './auth-token-storage';
+import { finishMigration, getJwtSubject, session } from './auth-token-storage';
 
-function storageKey() {
-  const subject = getJwtSubject(session.current()?.accessToken ?? '');
+function storageKey(subject = getJwtSubject(session.current()?.accessToken ?? '')) {
   if (!subject) throw new Error('로그인이 필요합니다.');
   return '@subscribed_clubs:' + subject;
+}
+
+export async function clearWithdrawnSubscriptions(subject: string) {
+  await AsyncStorage.removeItem(storageKey(subject));
+  if ((await AsyncStorage.getItem('@migration_owner')) === subject) await finishMigration();
 }
 
 type SubscribedClubsResponse =

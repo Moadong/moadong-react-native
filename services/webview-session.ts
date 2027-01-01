@@ -3,6 +3,7 @@ import { isWebViewOrigin } from '@/utils/webview';
 import { refreshAccessToken } from './api';
 import { session } from './auth-token-storage';
 import { logoutDevice } from './fcm.service';
+import { withdrawStudent } from './student-withdrawal';
 
 export function handleSessionMessage(
   url: string,
@@ -10,6 +11,10 @@ export function handleSessionMessage(
   webView: WebView | null,
 ) {
   if (!isWebViewOrigin(url)) return false;
+  if (message.type === 'STUDENT_WITHDRAW') {
+    void withdrawStudent();
+    return true;
+  }
   if (message.type === 'STUDENT_LOGOUT') {
     void logoutDevice();
     return true;

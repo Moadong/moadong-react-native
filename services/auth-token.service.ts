@@ -10,7 +10,11 @@ export class LoginRequired extends Error {}
 const BASE = '/auth/student/oauth/app/';
 const RETURN_URL = 'moadongapp://auth';
 
-export async function login(provider: Provider) {
+export async function withAppTicket<T>(
+  provider: Provider,
+  consume: (proof: { ticket: string; verifier: string }) => Promise<T>,
+) {
+  const generation = session.generation();
   const verifier = Crypto.randomUUID() + Crypto.randomUUID();
   const digest = await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, verifier, {
     encoding: Crypto.CryptoEncoding.BASE64,
@@ -25,22 +29,27 @@ export async function login(provider: Provider) {
   url.searchParams.set('state', state);
   let completed = false;
   try {
+    if (generation !== session.generation()) return null;
     const result = await WebBrowser.openAuthSessionAsync(url.toString(), RETURN_URL);
-    if (result.type !== 'success') return null;
+    if (generation !== session.generation() || result.type !== 'success') return null;
     const ticket = readTicket(result.url, state);
     if (!ticket) return null;
-    const { data } = await publicApi.post<{ data: Credentials & { isNewUser: boolean } }>(BASE + 'exchange', {
-      ticket,
-      verifier,
-    });
-    if (!data?.refreshToken || !getJwtSubject(data.accessToken)) throw new Error('로그인 응답 오류');
-    await session.set(data);
+    const data = await consume({ ticket, verifier });
     completed = true;
     return data;
   } finally {
     if (!completed)
       await publicApi.post(BASE + 'cancel', { state, verifier }, { timeout: 2500 }).catch(() => {});
   }
+}
+
+export function login(provider: Provider) {
+  return withAppTicket(provider, async (proof) => {
+    const { data } = await publicApi.post<{ data: Credentials & { isNewUser: boolean } }>(BASE + 'exchange', proof);
+    if (!data?.refreshToken || !getJwtSubject(data.accessToken)) throw new Error('로그인 응답 오류');
+    await session.set(data);
+    return data;
+  });
 }
 
 export async function ensureAccessToken() {
