@@ -79,7 +79,7 @@ const handleNotificationResponse = (
 /**
  * 앱 시작 시 FCM 초기화를 1회 실행하는 커스텀 훅
  */
-export const useFcm = (enabled: boolean = true) => {
+export const useFcm = (enabled: boolean, onNavigate: (path: string) => void) => {
   const router = useRouter();
 
   useEffect(() => {
@@ -112,6 +112,7 @@ export const useFcm = (enabled: boolean = true) => {
                 pathname: '/clubDetail/[id]',
                 params: { id: derivedId },
               });
+              onNavigate(`/clubDetail/${derivedId}`);
             }
             return;
           }
@@ -120,6 +121,7 @@ export const useFcm = (enabled: boolean = true) => {
             pathname: '/webview/[slug]',
             params: { slug: 'external', path: targetPath },
           });
+          onNavigate('/webview/external');
         }
       }
     };
@@ -169,5 +171,5 @@ export const useFcm = (enabled: boolean = true) => {
         notificationUnsubscribe.remove();
       }
     };
-  }, [enabled, router]);
+  }, [enabled, onNavigate, router]);
 };

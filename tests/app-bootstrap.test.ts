@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { redirectSystemPath } from '../app/+native-intent.ts';
 import { createRequire } from 'node:module';
-import { firstNotification } from '../services/notification-response.ts';
+import { firstNotification, shouldWaitForHome } from '../services/notification-response.ts';
 import { canonicalWebUrl, isReceivedLetterPath, pendingStudentPath } from '../services/student-links.ts';
 import {
   syncDevice,
@@ -78,6 +78,20 @@ test('Delayed device registration preserves the server list during edits', () =>
   assert.deepEqual(applySelection(['B', 'C'], 'A', true), ['B', 'C', 'A']);
   assert.deepEqual(applySelection(['B', 'C'], 'B', false), ['C']);
 });
+test('Cold start stops waiting for home only after reaching the notification destination', () => {
+  for (const destination of ['/webview/external', '/clubDetail/qa']) {
+    assert.equal(shouldWaitForHome('/', '/', destination), true);
+    assert.equal(shouldWaitForHome('/', destination, destination), false);
+    assert.equal(shouldWaitForHome('/', destination, null), true);
+    assert.equal(shouldWaitForHome('/', '/webview/profile', destination), true);
+  }
+});
+
+test('Regular startup waits for home and direct links do not', () => {
+  assert.equal(shouldWaitForHome('/', '/', null), true);
+  assert.equal(shouldWaitForHome('/webview/internal', '/webview/internal', null), false);
+});
+
 test('Do not reopen the last notification after logout', () => {
   const seen = new Set<string>();
   assert.equal(firstNotification(seen, 'one'), true);

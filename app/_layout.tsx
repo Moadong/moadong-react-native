@@ -9,6 +9,7 @@ import 'react-native-get-random-values';
 import 'react-native-reanimated';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
+import { shouldWaitForHome } from '@/services/notification-response';
 import { pendingStudentPath } from '@/services/student-links';
 import { StudentLogin } from '@/components/student-login';
 import { LOGIN_EVENT } from '@/constants/eventname';
@@ -79,14 +80,16 @@ function RootLayoutContent() {
     void SplashScreen.hideAsync().catch(() => {});
   }, []);
   const initialPathnameRef = useRef(pathname);
+  const [notificationPath, setNotificationPath] = useState<string | null>(null);
   const bootstrapSucceeded = bootstrapStatus === 'success';
   const shouldBlockSplash =
     forceUpdateRequired ||
     !bootstrapSucceeded ||
-    (initialPathnameRef.current === '/' && !homeWebViewPreloadSettled);
+    (!homeWebViewPreloadSettled &&
+      shouldWaitForHome(initialPathnameRef.current, pathname, notificationPath));
 
   // 강제 업데이트가 필요한 경우(또는 체크 전)에는 FCM 권한 프롬프트/핸들러 설정이 뜨지 않도록 비활성화
-  useFcm(forceUpdateChecked && !forceUpdateRequired && bootstrapSucceeded);
+  useFcm(forceUpdateChecked && !forceUpdateRequired && bootstrapSucceeded, setNotificationPath);
 
   useEffect(() => {
     bootstrapStatusRef.current = bootstrapStatus;
