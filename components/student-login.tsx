@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { Alert, Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { openBrowserAsync } from 'expo-web-browser';
 import AppleIcon from '@/assets/icons/login-apple.svg';
 import GoogleIcon from '@/assets/icons/login-google.svg';
 import KakaoIcon from '@/assets/icons/login-kakao.svg';
@@ -11,6 +12,7 @@ import { LOGIN_EVENT } from '@/constants/eventname';
 import { BorderRadius, Spacing } from '@/constants/theme';
 import { login, type Provider } from '@/services/auth-token.service';
 import { acknowledgeLoginNotice, getLoginNotice, type LoginNotice } from '@/services/login-notice';
+import { canonicalWebUrl } from '@/services/student-links';
 import { trackLogin } from '@/utils/mixpanel';
 
 const options = [
@@ -18,6 +20,15 @@ const options = [
   { id: 'google', label: '구글로 로그인하기', Icon: GoogleIcon, backgroundColor: '#FFFFFF', color: '#3A3A3A' },
   { id: 'apple', label: 'Apple로 로그인하기', Icon: AppleIcon, backgroundColor: '#111111', color: '#FFFFFF' },
 ] as const;
+
+async function openPrivacyPolicy() {
+  try {
+    const origin = canonicalWebUrl(process.env.EXPO_PUBLIC_WEBVIEW_URL);
+    await openBrowserAsync(new URL('/privacy-policy', origin).href);
+  } catch {
+    Alert.alert('개인정보 처리방침을 열지 못했어요', '잠시 후 다시 시도해 주세요.');
+  }
+}
 
 export function StudentLogin({ onSuccess }: { onSuccess: (isNewUser: boolean) => void }) {
   const { width } = useWindowDimensions();
@@ -99,6 +110,9 @@ export function StudentLogin({ onSuccess }: { onSuccess: (isNewUser: boolean) =>
             </Pressable>
           ))}
         </View>
+        <Pressable accessibilityRole="link" onPress={openPrivacyPolicy} disabled={busy !== null} style={styles.policy}>
+          <MoaText type="caption1Medium" style={styles.policyLabel}>개인정보 처리방침</MoaText>
+        </Pressable>
       </ScrollView>
       {notice === 'upgrade' && <LoginUpgradeDialog onDismiss={dismissNotice} />}
     </SafeAreaView>
@@ -107,7 +121,9 @@ export function StudentLogin({ onSuccess }: { onSuccess: (isNewUser: boolean) =>
 
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: '#FFFFFF' },
-  content: { flexGrow: 1, alignItems: 'center', paddingHorizontal: 20, paddingBottom: 46 },
+  content: { flexGrow: 1, alignItems: 'center', paddingHorizontal: 20, paddingBottom: Spacing.xs },
+  policy: { minHeight: 48, justifyContent: 'center', paddingHorizontal: Spacing.md },
+  policyLabel: { color: '#595959', textDecorationLine: 'underline' },
   brand: {
     flexGrow: 1,
     alignItems: 'center',
