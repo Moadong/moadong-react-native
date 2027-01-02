@@ -102,7 +102,7 @@ export const getMixpanel = async (): Promise<Mixpanel | null> => {
 
 // 로그인 전후 같은 설치 ID를 사용한다. 분석 SDK 실패가 학생 로그인을 막지 않는다.
 let cohort: Promise<string> | undefined;
-export function trackLogin(event: string, provider?: string) {
+export function trackLogin(event: string, provider?: string, isNewUser?: boolean) {
   cohort ??= (async () => {
     const key = '@login_cohort';
     const saved = await AsyncStorage.getItem(key);
@@ -118,6 +118,10 @@ export function trackLogin(event: string, provider?: string) {
     .then(async ([mixpanel, id, install]) => {
       if (!mixpanel) return;
       await mixpanel.identify(id);
-      mixpanel.track(event, { install, ...(provider && { provider }) });
+      mixpanel.track(event, {
+        install,
+        ...(provider && { provider }),
+        ...(isNewUser !== undefined && { is_new_user: isNewUser }),
+      });
     }).catch(() => {});
 }

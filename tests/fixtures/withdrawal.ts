@@ -45,4 +45,9 @@ export const onMessage = mock.fn(), onTokenRefresh = mock.fn(), requestPermissio
 export const setBackgroundMessageHandler = mock.fn(), refreshAccessToken = mock.fn(), getMixpanel = mock.fn();
 
 export const getLocales = () => [];
-export const Mixpanel = class {};
+export const track = mock.fn((_event: string, _properties: Record<string, unknown>) => {});
+export const Mixpanel = class {
+  init = async () => {};
+  identify = async () => {};
+  track = track;
+};

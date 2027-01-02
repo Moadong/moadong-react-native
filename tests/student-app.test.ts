@@ -6,7 +6,7 @@ import { setImmediate } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import React from 'react';
 import ts from 'typescript';
-import storage, { Alert, deleteToken, getAPNSToken, getToken, hasPermission, store } from './fixtures/withdrawal.ts';
+import storage, { Alert, deleteToken, getAPNSToken, getToken, hasPermission, store, track } from './fixtures/withdrawal.ts';
 
 const { renderToStaticMarkup } = createRequire(import.meta.url)('react-dom/server');
 const fixture = new URL('./fixtures/withdrawal.ts', import.meta.url).href;
@@ -36,7 +36,7 @@ const { authApiClient, publicApiClient, StaleDeleteAcknowledgement } = await imp
 const { runAppBootstrap } = await import('../services/app-bootstrap.service.ts');
 const { resetDevice } = await import('../services/fcm.service.ts');
 const { withdrawStudent } = await import('../services/student-withdrawal.ts');
-const { getOrCreateMixpanelSessionId } = await import('../utils/mixpanel.ts');
+const { getOrCreateMixpanelSessionId, trackLogin } = await import('../utils/mixpanel.ts');
 const { SubscribedClubsProvider, useSubscribedClubsContext } = await import('../contexts/subscribed-clubs-context.tsx');
 hooks.deregister();
 
@@ -92,6 +92,19 @@ test('Concurrent first-login events and WebView use one persisted installation I
   assert.equal(view, open);
   assert.equal(store.get('@moadong_session_id'), open);
   assert.equal(await getOrCreateMixpanelSessionId(), open);
+});
+
+test('Login success reports whether the account is new, and other login events omit it', async () => {
+  process.env.EXPO_PUBLIC_MIXPANEL_TOKEN = 'token';
+  trackLogin('success', 'kakao', true);
+  trackLogin('success', 'kakao', false);
+  trackLogin('cancel', 'kakao');
+  await setImmediate();
+  assert.deepEqual(track.mock.calls.map(call => call.arguments), [
+    ['success', { install: 'new', provider: 'kakao', is_new_user: true }],
+    ['success', { install: 'new', provider: 'kakao', is_new_user: false }],
+    ['cancel', { install: 'new', provider: 'kakao' }],
+  ]);
 });
 
 for (const result of ['ok', 'invalid']) {
