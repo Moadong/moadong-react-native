@@ -17,28 +17,45 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          # PR의 임시 병합 커밋과 기준 브랜치의 커밋을 비교한다.
+          fetch-depth: 2
+
+      - name: Check for version-only changes
+        id: versions
+        if: github.event_name == 'pull_request' && github.base_ref == 'main'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          python3 -B -m unittest discover -s .github/scripts
+          python3 .github/scripts/version_only.py "$BASE_SHA"
 
       - name: Setup Node
+        if: steps.versions.outputs.only != 'true'
         uses: actions/setup-node@v4
         with:
           node-version: 20
           cache: npm
 
       - name: Setup Java
+        if: steps.versions.outputs.only != 'true'
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
 
       - name: Setup Ruby
+        if: steps.versions.outputs.only != 'true'
         uses: ruby/setup-ruby@v1
         with:
           bundler-cache: true
 
       - name: Install dependencies
+        if: steps.versions.outputs.only != 'true'
         run: npm ci
 
       - name: Create public env file
+        if: steps.versions.outputs.only != 'true'
         run: |
           {
             echo "EXPO_PUBLIC_BASE_URL=${EXPO_PUBLIC_BASE_URL:-https://api.example.com}"
@@ -51,9 +68,11 @@ jobs:
           EXPO_PUBLIC_MIXPANEL_TOKEN: ${{ secrets.EXPO_PUBLIC_MIXPANEL_TOKEN || vars.EXPO_PUBLIC_MIXPANEL_TOKEN }}
 
       - name: Run lint
+        if: steps.versions.outputs.only != 'true'
         run: npm run lint
 
       - name: Create placeholder google-services.json
+        if: steps.versions.outputs.only != 'true'
         run: |
           cat > google-services.json <<'JSON'
           {
@@ -88,14 +107,17 @@ jobs:
           JSON
 
       - name: Prebuild Android
+        if: steps.versions.outputs.only != 'true'
         run: npx expo prebuild --platform android --clean
         env:
           CI: "1"
 
       - name: Setup Gradle
+        if: steps.versions.outputs.only != 'true'
         uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
 
       - name: Assemble debug
+        if: steps.versions.outputs.only != 'true'
         working-directory: android
         run: |
           args=(:app:assembleDebug --build-cache)
