@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { redirectSystemPath } from '../app/+native-intent.ts';
 import { createRequire } from 'node:module';
 import { firstNotification } from '../services/notification-response.ts';
-import { canonicalWebUrl, pendingStudentPath } from '../services/student-links.ts';
+import { canonicalWebUrl, isReceivedLetterPath, pendingStudentPath } from '../services/student-links.ts';
 import {
   syncDevice,
   applySelection,
@@ -58,6 +58,20 @@ test('Application and feedback links open their internal path after login', () =
     );
   }
   assert.equal(redirectSystemPath({ path: 'moadongapp://auth?ticket=abc', initial: false }), '');
+});
+
+test('Recognize received letter detail paths from notifications and shared links', () => {
+  for (const path of ['/feedback/letters/abc', '/feedback/letters/abc?from=push', '/feedback/letters/abc/#reply']) {
+    assert.equal(isReceivedLetterPath(path), true);
+  }
+  for (const path of [
+    undefined,
+    '/feedback/letters/',
+    '/feedback/letters/abc/more',
+    '/introduce?next=/feedback/letters/abc',
+  ]) {
+    assert.equal(isReceivedLetterPath(path), false);
+  }
 });
 
 test('Delayed device registration preserves the server list during edits', () => {
