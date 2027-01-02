@@ -52,7 +52,7 @@ export function StudentLogin({ onSuccess }: { onSuccess: (isNewUser: boolean) =>
     setError(false);
     try {
       const result = await login(provider);
-      trackLogin(result ? LOGIN_EVENT.SUCCESS : LOGIN_EVENT.CANCEL, provider);
+      trackLogin(result ? LOGIN_EVENT.SUCCESS : LOGIN_EVENT.CANCEL, provider, result?.isNewUser);
       if (result) onSuccess(result.isNewUser);
     } catch {
       trackLogin(LOGIN_EVENT.FAILURE, provider);
