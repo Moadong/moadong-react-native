@@ -6,6 +6,9 @@ const host = 'https://www.moadong.com';
 export const canonicalWebUrl = (url: string | undefined) =>
   (url || host).replace(/\/$/, '').replace(/^https:\/\/moadong\.com$/, host);
 
+export const isReceivedLetterPath = (path?: string) =>
+  typeof path === 'string' && /^\/feedback\/letters\/[^/?#]+\/?(?:[?#].*)?$/.test(path);
+
 export function pendingStudentPath(url: string) {
   const prefix = [host + '/', 'moadongapp:///', 'moadongapp://'].find((candidate) =>
     url.startsWith(candidate),

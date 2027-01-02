@@ -8,6 +8,7 @@ import { MoaText } from "@/components/moa-text";
 import { useMixpanelContext } from "@/contexts/mixpanel-context";
 import { useWebViewMessageHandler } from "@/hooks/use-webview-message-handler";
 import { ensureAccessToken } from "@/services/auth-token.service";
+import { isReceivedLetterPath } from "@/services/student-links";
 import { appendSessionId, buildStudentTokenInjection, getWebViewApplicationName, isWebViewOrigin, WEBVIEW_URL } from "@/utils/webview";
 import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams, useRouter } from "expo-router";
@@ -59,10 +60,11 @@ export default function WebViewScreen() {
     title?: string;
     hideHeader?: string;
   }>();
-  const shouldHideHeader = hideHeader === "true";
   const [loading, setLoading] = useState(true);
   const [hasLoadedOnce, setHasLoadedOnce] = useState(false);
   const [error, setError] = useState(false);
+  // 편지 상세에는 웹 뒤로가기가 있다. 웹뷰 로드에 실패하면 앱 뒤로가기를 남긴다.
+  const shouldHideHeader = hideHeader === "true" || (isReceivedLetterPath(path) && !error);
   const { sessionId } = useMixpanelContext();
 
   const config = pageConfig[slug || ""];
